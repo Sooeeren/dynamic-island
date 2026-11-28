@@ -351,6 +351,11 @@ class MainActivity : Activity() {
             controller?.preview(Preview.NOTIFICATION)
         })
         ui.add(anim, ui.sliderRow("Speed", 50, 200, prefs.animSpeed, "%") { prefs.animSpeed = it })
+        ui.add(anim, ui.switchRow("Fly-in", "New activities (music, timers, deliveries …) fly up into the island, " +
+            "like a window opening on a Mac", prefs.flyIn) { on ->
+            prefs.flyIn = on
+            if (on) controller?.preview(Preview.MUSIC)
+        })
         ui.add(anim, ui.chipsRow("Alerts stay", DurationPref.entries.map { it.title }, prefs.alertDuration.ordinal) {
             prefs.alertDuration = DurationPref.entries[it]
         })
@@ -449,6 +454,10 @@ class MainActivity : Activity() {
                 rule.effect?.let { it.ordinal + 1 } ?: 0, "Default = the global alert effect for important alerts.") {
                 prefs.setActEffect(f, if (it == 0) null else AlertEffect.entries[it - 1])
             })
+            if (isOngoing(f) || f == Feature.PRIVACY || f == Feature.SHELF) {
+                ui.add(look, ui.chipsRow("Fly-in", listOf("Default (${if (prefs.flyIn) "on" else "off"})", "On", "Off"),
+                    prefs.actFly(f).ordinal, "Flies up into the island when it starts.") { prefs.setActFly(f, TriState.entries[it]) })
+            }
             val kinds = LiveKind.entries.filter { it.feature == f }
             if (kinds.isNotEmpty()) {
                 val types = ui.section(c, "Types")
@@ -495,6 +504,11 @@ class MainActivity : Activity() {
         ui.add(look, ui.chipsRow("Effect", listOf("Like group") + AlertEffect.entries.map { it.title }, r.effect?.let { it.ordinal + 1 } ?: 0) {
             prefs.setKindEffect(k, if (it == 0) null else AlertEffect.entries[it - 1])
         })
+        if (ongoingKind) {
+            ui.add(look, ui.chipsRow("Fly-in", listOf("Like group", "On", "Off"), prefs.kindFly(k).ordinal) {
+                prefs.setKindFly(k, TriState.entries[it])
+            })
+        }
         c.addView(ui.button("Test it") {
             val ctl = controller ?: return@button needService()
             Previews.kind(ctl, k)
@@ -625,6 +639,8 @@ class MainActivity : Activity() {
         ui.add(look, ui.chipsRow("Effect", listOf("Default") + AlertEffect.entries.map { it.title }, appFx?.let { it.ordinal + 1 } ?: 0) {
             prefs.setAppEffect(pkg, if (it == 0) null else AlertEffect.entries[it - 1])
         })
+        ui.add(look, ui.chipsRow("Fly-in", listOf("Default", "On", "Off"), prefs.appFly(pkg).ordinal,
+            "For music and live activities (deliveries, timers …) from this app.") { prefs.setAppFly(pkg, TriState.entries[it]) })
         ui.add(look, ui.chipsRow("How long", listOf("Default") + DurationPref.entries.map { it.title }, r.duration?.let { it.ordinal + 1 } ?: 0) {
             prefs.setAppDuration(pkg, if (it == 0) null else DurationPref.entries[it - 1])
         })

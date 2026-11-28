@@ -280,7 +280,9 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private fun sizeDrawingWindow() {
         val bounds = wm.maximumWindowMetrics.bounds
         val w = bounds.width()
-        val h = (geo.contentTop + d(380)).toInt().coerceAtMost(bounds.height())
+        // Tall enough for the biggest island plus the fly-in tile rising from below it.
+        val h = (geo.contentTop + d(440)).toInt().coerceAtMost(bounds.height())
+        view.flyFloor = h.toFloat()
         if (lp.width == w && lp.height == h && lp.x == 0 && lp.y == 0) return
         lp.x = 0; lp.y = 0; lp.width = w; lp.height = h
         if (attached) runCatching { wm.updateViewLayout(view, lp) }
@@ -360,6 +362,16 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             if (sel != null && sel.priority < a.priority) selectedKey = null
         }
         render()
+        if (isNew && a.key != DEMO_KEY && flies(a)) {
+            val intoBubble = primary()?.key != a.key && secondary(primary())?.key == a.key
+            view.flyIn(card.minimalIcon(), intoBubble)
+        }
+    }
+
+    private fun flies(a: IslandActivity): Boolean = when (a) {
+        is IslandActivity.Live -> prefs.flies(a.kind.feature, a.kind, a.packageName)
+        is IslandActivity.Music -> prefs.flies(Feature.MUSIC, null, a.packageName)
+        else -> prefs.flies(featureOf(a), null, null)
     }
 
     fun removeOngoing(key: String) {

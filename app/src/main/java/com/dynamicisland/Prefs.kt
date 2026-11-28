@@ -176,6 +176,10 @@ class Prefs(context: Context) {
     var realWaveform: Boolean
         get() = bool("real_wave", false)
         set(v) = putBool("real_wave", v)
+    /** New activities fly up into the island from below, like a Mac window opening from the Dock. */
+    var flyIn: Boolean
+        get() = bool("fly_in", true)
+        set(v) = putBool("fly_in", v)
     var alertDuration: DurationPref
         get() = enum("alert_duration", DurationPref.NORMAL)
         set(v) = putEnum("alert_duration", v)
@@ -254,6 +258,8 @@ class Prefs(context: Context) {
         effect = sp.getString("act.${f.key}.effect", null)?.let { s -> AlertEffect.entries.firstOrNull { it.name == s } },
     )
     fun setActEffect(f: Feature, v: AlertEffect?) = putEnum("act.${f.key}.effect", v)
+    fun actFly(f: Feature): TriState = enum("act.${f.key}.fly", TriState.DEFAULT)
+    fun setActFly(f: Feature, v: TriState) = putEnum("act.${f.key}.fly", v)
 
     // ---- per notification type ----------------------------------------------------------------
 
@@ -275,6 +281,8 @@ class Prefs(context: Context) {
     fun kindColor(k: LiveKind) = kindRule(k).color.takeIf { it != 0 } ?: actRule(k.feature).color.takeIf { it != 0 }
     fun kindAnim(k: LiveKind) = kindRule(k).anim ?: actRule(k.feature).anim
     fun kindEffect(k: LiveKind) = kindRule(k).effect ?: actRule(k.feature).effect
+    fun kindFly(k: LiveKind): TriState = enum("kind.${k.name}.fly", TriState.DEFAULT)
+    fun setKindFly(k: LiveKind, v: TriState) = putEnum("kind.${k.name}.fly", v)
     fun kindOn(k: LiveKind) = enabled(k.feature) && kindRule(k).enabled
     fun setActSize(f: Feature, v: IslandSize) = putEnum("act.${f.key}.size", v)
     fun setActColor(f: Feature, v: Int) = putInt("act.${f.key}.color", v)
@@ -303,6 +311,19 @@ class Prefs(context: Context) {
     fun appEffect(pkg: String): AlertEffect? =
         sp.getString("app.$pkg.effect", null)?.let { s -> AlertEffect.entries.firstOrNull { it.name == s } }
     fun setAppEffect(pkg: String, v: AlertEffect?) = putEnum("app.$pkg.effect", v)
+    fun appFly(pkg: String): TriState = enum("app.$pkg.fly", TriState.DEFAULT)
+    fun setAppFly(pkg: String, v: TriState) = putEnum("app.$pkg.fly", v)
+
+    /** Whether an activity flies in when it starts: app, then type, then activity, then the global switch. */
+    fun flies(f: Feature, kind: LiveKind?, pkg: String?): Boolean {
+        for (t in listOf(pkg?.let(::appFly), kind?.let(::kindFly), actFly(f))) when (t) {
+            TriState.ON -> return true
+            TriState.OFF -> return false
+            else -> Unit
+        }
+        return flyIn
+    }
+
     fun hasAppRule(pkg: String) = sp.all.keys.any { it.startsWith("app.$pkg.") }
     fun resetApp(pkg: String) = sp.edit().apply { sp.all.keys.filter { it.startsWith("app.$pkg.") }.forEach(::remove) }.apply()
 

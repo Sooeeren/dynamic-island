@@ -97,3 +97,5 @@ Add a line when you work on this project (name, what you did, date).
 
 - **Claude** (Anthropic): built the app from the first version to 0.1.0: island, animations, live
   activities, smart notifications, settings app, two-window rendering, README (2026-11).
+- **Claude** (Anthropic): fly-in ("genie") animation for new activities, with global / activity /
+  type / app settings (2026-11-28).

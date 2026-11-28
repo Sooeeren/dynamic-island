@@ -87,6 +87,7 @@ class IslandView(context: Context) : ViewGroup(context) {
         const val SWIPE_RIGHT = 1
         const val SWIPE_UP = 2
         const val SWIPE_DOWN = 3
+        private const val FLY_STEPS = 24
 
         fun smooth(t: Float): Float = t * t * (3 - 2 * t)
 
@@ -429,6 +430,129 @@ class IslandView(context: Context) : ViewGroup(context) {
         }
     }
 
+    // ---- fly-in ("genie") ----------------------------------------------------------------------
+
+    private var flyStart = -1L
+    private var flyIcon: Drawable? = null
+    private var flyIntoBubble = false
+    private var gulpStart = -1L
+    private val flyPath = Path()
+    private val flyL = FloatArray(FLY_STEPS + 1)
+    private val flyY = FloatArray(FLY_STEPS + 1)
+    private val flyTarget = RectF()
+    /** Lowest screen y the drawing window can show; the tile starts just above it. */
+    var flyFloor = 0f
+
+    // Follows the system animator scale too, so "Remove animations" turns the fly-in off.
+    private fun animScale() = android.provider.Settings.Global.getFloat(context.contentResolver,
+        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    private var flyMs = 760L
+    private var gulpMs = 260L
+
+    /**
+     * A tile rises from below and is sucked into the island through a narrowing neck, like a Mac
+     * window minimising into the Dock (in reverse direction). Purely drawn: no window moves.
+     */
+    fun flyIn(icon: Drawable?, intoBubble: Boolean) {
+        val scale = animScale() / speed.coerceIn(0.25f, 4f)
+        if (flyFloor <= 0f || (target?.alpha ?: 0f) < 0.5f || scale <= 0f) return
+        flyMs = (760 * scale).toLong().coerceAtLeast(1)
+        gulpMs = (260 * scale).toLong().coerceAtLeast(1)
+        flyIcon = icon?.constantState?.newDrawable()?.mutate() ?: icon
+        flyIntoBubble = intoBubble
+        flyStart = SystemClock.uptimeMillis()
+        gulpStart = -1L
+        invalidate()
+    }
+
+    /** Draws the flying tile; returns false once it has arrived. */
+    private fun drawFly(canvas: Canvas, ox: Float, oy: Float): Boolean {
+        if (flyStart < 0) return false
+        val t = ((SystemClock.uptimeMillis() - flyStart) / flyMs.toFloat()).coerceIn(0f, 1f)
+        if (t >= 1f) {
+            flyStart = -1L; flyIcon = null
+            if (!flyIntoBubble) gulpStart = SystemClock.uptimeMillis()
+            return false
+        }
+        val into = if (flyIntoBubble && curBubbleAlpha > 0.3f) curBubble else cur
+        flyTarget.set(into)
+        val cx = flyTarget.centerX()
+        val neckY = flyTarget.centerY()
+        val neckHalf = min(flyTarget.width(), flyTarget.height()) * 0.28f
+        val tileW = context.dp(38)
+        val tileH = context.dp(76)
+        val startBottom = flyFloor - context.dp(28)
+        if (startBottom - tileH - neckY < context.dp(48)) { flyStart = -1L; return false }
+
+        // a: the tile appears and the neck reaches down to it. b: it is pulled up and squeezed in.
+        val a = smooth((t / 0.34f).coerceIn(0f, 1f))
+        val bl = ((t - 0.28f) / 0.72f).coerceIn(0f, 1f)
+        val b = bl * bl
+        val scaleIn = 0.72f + 0.28f * a
+        val yB = startBottom + (neckY - startBottom) * b
+        val h = tileH * scaleIn * (1f - b)
+        val yT = yB - h
+        // The tile keeps its width until late, so the neck curves out like a funnel.
+        val squeeze = smooth(((b - 0.3f) / 0.7f).coerceIn(0f, 1f))
+        val wT = tileW * scaleIn + (neckHalf - tileW * scaleIn) * squeeze
+        val wNeck = neckHalf * a
+        // Sides follow an S-curve over the whole length (like the Mac genie); while the neck is
+        // still reaching down the curve is sharper, so it starts as a thin thread.
+        val k = 6f + (1f - 6f) * a
+        if (yT - neckY < 1f && h < 1f) return true
+
+        // Left edge from the neck down to the tile, then the tile, then the right edge back up.
+        val span = (yT - neckY).coerceAtLeast(0f)
+        for (i in 0..FLY_STEPS) {
+            val s = i / FLY_STEPS.toFloat()
+            flyY[i] = neckY + span * s
+            flyL[i] = wNeck + (wT - wNeck) * smooth(s).pow(k)
+        }
+        val rB = min(min(context.dp(20) * scaleIn, wT), h / 2f).coerceAtLeast(0f)
+        flyPath.reset()
+        flyPath.moveTo(cx - flyL[0] - ox, flyY[0] - oy)
+        for (i in 1..FLY_STEPS) flyPath.lineTo(cx - flyL[i] - ox, flyY[i] - oy)
+        flyPath.lineTo(cx - wT - ox, yB - rB - oy)
+        flyPath.quadTo(cx - wT - ox, yB - oy, cx - wT + rB - ox, yB - oy)
+        flyPath.lineTo(cx + wT - rB - ox, yB - oy)
+        flyPath.quadTo(cx + wT - ox, yB - oy, cx + wT - ox, yB - rB - oy)
+        for (i in FLY_STEPS downTo 0) flyPath.lineTo(cx + flyL[i] - ox, flyY[i] - oy)
+        flyPath.close()
+
+        val alpha = smooth((t / 0.18f).coerceIn(0f, 1f))
+        paint.alpha = (alpha * 255).roundToInt()
+        canvas.drawPath(flyPath, paint)
+        if (outline != Outline.NONE) {
+            stroke.strokeWidth = context.dp(1f)
+            stroke.color = if (outline == Outline.ACCENT) accentColor else 0x33FFFFFF
+            stroke.alpha = (Color.alpha(stroke.color) * alpha).roundToInt()
+            canvas.drawPath(flyPath, stroke)
+        }
+        flyIcon?.let { icon ->
+            val ia = (alpha * (1f - b * 1.7f)).coerceIn(0f, 1f)
+            val size = min(wT * 2f, h) * 0.56f
+            if (ia > 0.01f && size > 2f) {
+                val icy = yT + h / 2f - oy
+                icon.setBounds((cx - ox - size / 2).roundToInt(), (icy - size / 2).roundToInt(),
+                    (cx - ox + size / 2).roundToInt(), (icy + size / 2).roundToInt())
+                icon.alpha = (ia * 255).roundToInt()
+                val save = canvas.save()
+                canvas.clipPath(flyPath)
+                icon.draw(canvas)
+                canvas.restoreToCount(save)
+            }
+        }
+        return true
+    }
+
+    /** The island briefly swells as the tile lands in it, like a drop being swallowed. */
+    private fun gulpScale(): Float {
+        if (gulpStart < 0) return 0f
+        val g = (SystemClock.uptimeMillis() - gulpStart) / gulpMs.toFloat()
+        if (g >= 1f) { gulpStart = -1L; return 0f }
+        return kotlin.math.sin(Math.PI * g).toFloat()
+    }
+
     private fun setSlotAlpha(a: Float) {
         slotAlpha = a
         leftSlot.alpha = a; rightSlot.alpha = a; bodySlot.alpha = a
@@ -510,6 +634,11 @@ class IslandView(context: Context) : ViewGroup(context) {
         val oy = o[1].toFloat()
         val margin = context.dp(2)
 
+        // Drawn first so the island covers the neck where the tile merges into it.
+        val flying = drawFly(canvas, ox, oy)
+        val gulp = gulpScale()
+        if (flying || gulp > 0f) postInvalidateOnAnimation()
+
         // Second-activity bubble.
         if (curBubbleAlpha > 0.01f && curBubble.width() > 1f) {
             tmpB.set(curBubble.left - ox, curBubble.top - oy, curBubble.right - ox, curBubble.bottom - oy)
@@ -539,6 +668,7 @@ class IslandView(context: Context) : ViewGroup(context) {
         val r = curRadius.coerceIn(0f, min(tmp.width(), tmp.height()) / 2f)
         val et = effectT()
         val outer = canvas.save()
+        if (gulp > 0f) canvas.scale(1f + 0.035f * gulp, 1f + 0.09f * gulp, tmp.centerX(), tmp.top)
         if (et >= 0f) {
             drawEffectBehind(canvas, tmp, r, et)
             if (effect == AlertEffect.PULSE) {

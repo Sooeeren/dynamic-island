@@ -131,6 +131,8 @@ camera / microphone in-use indicator.
 - **Size & position** with a live preview: offset, height, idle width, small and big widths, corners.
 - **Look**: black (blends with the camera), Material You, or your own colour; accent colour; outline.
 - **Animation**: Spring, Bouncy, Smooth, Snappy or Fade, at any speed.
+- **Fly-in**: new activities (music, timers, deliveries …) rise from below and get pulled into the
+  island like a Mac window opening from the Dock. On or off globally, per activity, type and app.
 - **Alert effects**: a line running around the island, rainbow ring, glow, pulse, shimmer or flash.
 - **Visibility**: only during events, or always there like iOS.
 - **Gestures**: tap, double tap, long press and swipe down can each expand, open quick controls or
