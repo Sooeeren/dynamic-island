@@ -1,0 +1,99 @@
+# Working on Dynamic Island (for AI assistants)
+
+This file is for any AI coding assistant working in this repository (Claude, Codex, Gemini,
+Copilot, Cursor, …). Read it before you start, follow it while you work, and **add yourself to
+the [contributor list](#ai-contributors) and end every commit with your `Co-Authored-By` trailer**.
+
+## What it is
+
+Dynamic Island is an Android app (author: Sooeeren, repository `Sooeeren/dynamic-island`) that
+draws an iOS-style "Dynamic Island" around the phone's punch-hole camera. The island shows live
+activities (music, calls, charging, hotspot, timers, deliveries, flights, …), alerts and
+notifications, and can be expanded, swiped and tapped. Package name: `com.dynamicisland`.
+
+It is plain Kotlin with Android views, **no third-party dependencies** (no AndroidX, no Compose).
+Min SDK 30 (Android 11), target/compile SDK 36. Built with AGP 9 (built-in Kotlin) and Gradle 9.
+
+## Goals
+
+These decide most design questions:
+
+1. **Smooth and quiet.** Animations must never stutter or jump. Don't restart animations when
+   nothing visible changed (that caused shaking), and never move the drawing window (that caused a
+   sideways jump; see *Windows* below).
+2. **Out of the way.** Only the island's own area may take touches, so pulling down the shade and
+   tapping the status bar keep working. By default the island only appears during events.
+3. **Private.** No `INTERNET` permission, no analytics, no accounts. Optional permissions
+   (Bluetooth, microphone for the waveform) are asked for only when the user turns the feature on.
+4. **Everything customizable**, with sensible defaults: each setting exists globally, per activity
+   (`Feature`), per notification type (`LiveKind`) and per app, and narrower settings win.
+5. **Several things at once** must work: alerts have priorities, the second activity goes into the
+   bubble, and nothing waits in a long queue.
+
+## Map of the code
+
+| Path | What it does |
+| --- | --- |
+| `IslandService` (`Services.kt`) | The accessibility service. It is only used to get a `TYPE_ACCESSIBILITY_OVERLAY` window; it reads no screen content |
+| `NotificationListener` (`Services.kt`) | Gives access to media sessions and notifications; `IslandBus` links the services and the settings screen |
+| `IslandController.kt` | The brain: windows, what to show (panel → alert → ongoing activity → idle), alert queue with levels, bubble, gestures, geometry from the display cutout, rules, previews |
+| `ui/IslandView.kt` | Draws and animates the pill (5 animation styles), the bubble, alert effects, clipping, touch / gestures |
+| `ui/Cards.kt`, `ui/MoreCards.kt` | One `Card` per activity: compact views left/right of the camera and an expanded body (music, charging, call, alert, quick controls, shortcuts, progress, timer, navigation, …) |
+| `Live.kt` | Smart notifications: `LiveKind`, `LiveClassifier` (package list + keywords + category), metric extraction, `SmartNotifications`, `LiveCard` |
+| `Extras.kt` | Shelf (drag & drop, clipboard), unlock animation, Bluetooth, real audio waveform (`Waveform`) |
+| `sources/Sources.kt` | Event sources: battery, hotspot, torch, ringer, airplane, audio devices, media sessions, calls / live notifications / replies, volume, camera & mic |
+| `sources/DeviceControls.kt` | Brightness, volume, flashlight strength, ringer, global actions for quick controls |
+| `Prefs.kt` | All settings: `Feature`, gestures, styles, effects, sizes, per-activity (`ActRule`), per-type (`KindRule`) and per-app (`AppRule`) rules |
+| `Model.kt` | `IslandActivity` (ongoing things), `AlertData`, `AlertLevel` |
+| `Previews.kt` | Fake activities for the **Try it** page and every **Test it** button |
+| `MainActivity.kt`, `settings/Ui.kt` | The settings app: a page stack (home, setup, size, look, activities, types, apps, gestures, shortcuts, try it) built from small view helpers |
+
+### Windows
+
+The island uses two overlay windows. The **drawing window** is full width, anchored at the top and
+never moves, and it is not touchable. The **touch window** is invisible, exactly the island's size,
+follows it, and forwards touches and drags to `IslandView`. Don't merge them back into one moving
+window: the window position and the new frame reach the screen at different times, which makes the
+island jump sideways.
+
+### Adding things
+
+- **A new built-in activity**: add a `Feature`, an `IslandActivity` subclass, a `Card`, a source,
+  then wire `featureOf`, `createCard`, the sources list, `featureIcon`/`testFor` in `MainActivity`
+  and a `Preview`.
+- **A new notification type**: add a `LiveKind` (icon, colour, feature, priority), teach
+  `LiveClassifier` its packages and words, and add an example to `Previews.kind`.
+- Every new setting goes through `Prefs` and shows up in the settings app with a sensible default.
+
+## How to work
+
+- **Build**: `.\gradlew.bat assembleDebug` with `JAVA_HOME` set to Android Studio's JBR.
+  Fix all errors before handing over.
+- **Test on the emulator headless** (`emulator -avd <name> -no-window -no-audio`) so it doesn't use
+  much performance, and shut it down afterwards (`adb emu kill`). The owner doesn't want a windowed
+  emulator running in the background unless asked. Enable the services with
+  `adb shell settings put secure enabled_accessibility_services com.dynamicisland/com.dynamicisland.IslandService`
+  and `adb shell cmd notification allow_listener com.dynamicisland/com.dynamicisland.NotificationListener`;
+  the **Try it** page previews every activity.
+- **Check what you change on screen** (screenshots) before saying it works, and say what you could
+  not test (real calls, real app notifications, Bluetooth, drag from other apps).
+- **Keep it dependency-free** and keep code comments short and about *why*.
+- **Releases**: bump `versionName`/`versionCode` in `app/build.gradle.kts`, build `assembleRelease`,
+  tag `vX.Y.Z` and attach the APK as `DynamicIsland-X.Y.Z.apk`. README screenshots live in
+  `docs/screenshots/`.
+
+## Commits
+
+- Write clear messages that say what changed and why.
+- **End every commit message with your co-author trailer**, for example:
+
+  ```
+  Co-Authored-By: Claude <noreply@anthropic.com>
+  ```
+
+## AI contributors
+
+Add a line when you work on this project (name, what you did, date).
+
+- **Claude** (Anthropic): built the app from the first version to 0.1.0: island, animations, live
+  activities, smart notifications, settings app, two-window rendering, README (2026-11).
