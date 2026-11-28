@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dynamic Island</string>
+    <string name="accessibility_description">Draws a Dynamic Island around your front camera that shows music, charging, hotspot, calls and other live activity. It does not read screen content or anything you type.</string>
+</resources>

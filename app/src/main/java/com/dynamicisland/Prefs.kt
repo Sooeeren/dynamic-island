@@ -1,0 +1,332 @@
+package com.dynamicisland
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/**
+ * Every built-in live activity / alert. Keys starting with "f_" restart the event sources.
+ * [defaultBig]: whether it pops open (big) when it starts, or stays a small pill.
+ */
+enum class Feature(
+    val key: String,
+    val title: String,
+    val summary: String,
+    val default: Boolean,
+    val defaultBig: Boolean,
+    val defaultColor: Int,
+) {
+    MUSIC("f_music", "Music", "Now playing, album art and controls", true, false, 0),
+    CALLS("f_calls", "Calls", "Incoming and ongoing calls with answer / hang up", true, true, 0xFF30D158.toInt()),
+    CHARGING("f_charging", "Charging", "Battery level while plugged in", true, true, 0xFF30D158.toInt()),
+    BATTERY_ALERTS("f_battery_alerts", "Low battery & fully charged", "Alerts at 20%, 10%, 5% and 100%", true, true, 0),
+    HOTSPOT("f_hotspot", "Hotspot", "While your mobile hotspot is on", true, true, 0xFF30D158.toInt()),
+    FLASHLIGHT("f_torch", "Flashlight", "While the flashlight is on", true, false, 0xFFFFD60A.toInt()),
+    LIVE("f_live", "Downloads, timers & progress", "Downloads, uploads, builds, renders, 3D prints, EV charging, Quick Share, timers, turn-by-turn and Android 16 Live Updates", true, false, 0),
+    DELIVERY("f_delivery", "Deliveries & rides", "ETAs from Uber, Lyft, Bolt, DoorDash, Lieferando, Wolt, parcels …", true, true, 0xFFFF9F0A.toInt()),
+    TRAVEL("f_travel", "Flights, transit & theme parks", "Boarding, gate changes, next stops, ride wait times", true, true, 0xFF0A84FF.toInt()),
+    SPORTS("f_sports", "Live sports scores", "Scores from ESPN, theScore, FotMob, OneFootball, Sofascore …", true, false, 0xFF30D158.toInt()),
+    WORKOUT("f_workout", "Workouts & heart rate", "Live workouts from Strava, Fit, Samsung Health, Garmin …", true, false, 0xFFFF375F.toInt()),
+    RECORDING("f_recording", "Screen & voice recording", "A red dot and the recording time", true, false, 0xFFFF453A.toInt()),
+    ALARMS("f_alarms", "Alarms", "Ringing alarms with snooze / dismiss", true, true, 0xFFFF9F0A.toInt()),
+    SMART_HOME("f_smart_home", "Smart home & doorbells", "Alerts from Google Home, SmartThings, Ring, Nest, Home Assistant …", true, true, 0xFF0A84FF.toInt()),
+    UNLOCK("f_unlock", "Unlock animation", "A lock that opens when you unlock (fingerprint, face or PIN)", true, false, 0xFF30D158.toInt()),
+    BLUETOOTH("f_bluetooth", "Bluetooth devices", "Any Bluetooth device connecting (needs the Bluetooth permission)", true, true, 0xFF0A84FF.toInt()),
+    SHELF("f_shelf", "Shelf (drag & drop, clipboard)", "Drag text or links onto the island to keep them; paste your clipboard into it", true, false, 0xFF63E6E2.toInt()),
+    RINGER("f_ringer", "Silent / vibrate", "When the ringer mode changes", true, false, 0),
+    AUDIO_DEVICES("f_audio_devices", "Headphones & speakers", "When Bluetooth or wired audio connects", true, true, 0xFF0A84FF.toInt()),
+    AIRPLANE("f_airplane", "Airplane mode", "When airplane mode is switched", true, false, 0xFFFF9F0A.toInt()),
+    NOTIFICATIONS("f_notifications", "App notifications", "Peek new notifications and reply (per-app settings under Apps)", false, true, 0),
+    VOLUME("f_volume", "Volume changes", "A volume bar when you press the volume keys", false, false, 0),
+    PRIVACY("f_privacy", "Camera & mic in use", "When an app uses the camera or microphone", false, false, 0),
+}
+
+/** What a gesture on the collapsed island does. */
+enum class GestureAction(val title: String) {
+    EXPAND("Expand (or quick controls when idle)"),
+    QUICK_CONTROLS("Quick controls"),
+    SHORTCUTS("App shortcuts"),
+    OPEN_APP("Open the current app"),
+    PLAY_PAUSE("Play / pause music"),
+    FLASHLIGHT("Toggle flashlight"),
+    SCREENSHOT("Take screenshot"),
+    NOTIFICATIONS("Open notifications"),
+    QUICK_SETTINGS("Open quick settings"),
+    LOCK("Lock screen"),
+    NONE("Nothing"),
+}
+
+enum class Gesture(val key: String, val title: String, val default: GestureAction) {
+    TAP("g_tap", "Tap", GestureAction.EXPAND),
+    DOUBLE_TAP("g_double", "Double tap", GestureAction.SHORTCUTS),
+    LONG_PRESS("g_long", "Long press", GestureAction.OPEN_APP),
+    SWIPE_DOWN("g_swipe_down", "Swipe down", GestureAction.QUICK_CONTROLS),
+}
+
+enum class IslandStyle(val title: String) {
+    BLACK("Black"),
+    MATERIAL_YOU("Material You"),
+    CUSTOM("Custom colour"),
+}
+
+enum class AnimStyle(val title: String) {
+    SPRING("Spring"),
+    BOUNCY("Bouncy"),
+    SMOOTH("Smooth"),
+    SNAPPY("Snappy"),
+    FADE("Fade"),
+}
+
+/** A short show-off animation drawn on the island when an alert arrives. */
+enum class AlertEffect(val title: String) {
+    NONE("None"),
+    RING("Line around"),
+    RAINBOW("Rainbow ring"),
+    GLOW("Glow"),
+    PULSE("Pulse"),
+    SHIMMER("Shimmer"),
+    FLASH("Flash"),
+}
+
+enum class Outline(val title: String) { NONE("None"), SUBTLE("Subtle"), ACCENT("Accent") }
+
+enum class IslandSize(val title: String) { BIG("Big"), SMALL("Small") }
+
+enum class IconMode(val title: String) {
+    APP("App icon"),
+    PICTURE("Picture"),
+    SYMBOL("Symbol"),
+    NONE("No icon"),
+}
+
+enum class DurationPref(val title: String, val factor: Float) {
+    SHORT("Short", 0.6f), NORMAL("Normal", 1f), LONG("Long", 1.7f)
+}
+
+enum class TriState(val title: String) { DEFAULT("Default"), ON("On"), OFF("Off") }
+
+/** How one built-in activity looks. color 0 = automatic. anim null = global style. */
+data class ActRule(val size: IslandSize, val color: Int, val anim: AnimStyle?, val effect: AlertEffect? = null)
+
+/** Settings for one notification type (delivery, flight, sports …). null / 0 = follow its group. */
+data class KindRule(val enabled: Boolean, val size: IslandSize?, val color: Int, val anim: AnimStyle?, val effect: AlertEffect?)
+
+/** How notifications (and music) from one app appear. */
+data class AppRule(
+    val show: TriState,
+    val music: Boolean,
+    val size: IslandSize,
+    val icon: IconMode,
+    val color: Int,
+    val anim: AnimStyle?,
+    val duration: DurationPref?,
+    val reply: Boolean,
+)
+
+/** Accent colours offered in the pickers (0 = automatic). */
+val ACCENTS = listOf(
+    0, 0xFFFFFFFF.toInt(), 0xFFFF453A.toInt(), 0xFFFF9F0A.toInt(), 0xFFFFD60A.toInt(), 0xFF30D158.toInt(),
+    0xFF63E6E2.toInt(), 0xFF0A84FF.toInt(), 0xFFBF5AF2.toInt(), 0xFFFF375F.toInt(),
+)
+
+/** Island background colours for the CUSTOM style. */
+val ISLAND_COLORS = listOf(
+    0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF0B1A33.toInt(), 0xFF24112E.toInt(),
+    0xFF0F2418.toInt(), 0xFF2E0F14.toInt(), 0xFF2B2006.toInt(), 0xFF3A3A3C.toInt(),
+)
+
+class Prefs(context: Context) {
+    val sp: SharedPreferences = context.getSharedPreferences("island", Context.MODE_PRIVATE)
+
+    private fun int(key: String, def: Int) = sp.getInt(key, def)
+    private fun putInt(key: String, v: Int) = sp.edit().putInt(key, v).apply()
+    private fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
+    private fun putBool(key: String, v: Boolean) = sp.edit().putBoolean(key, v).apply()
+    private inline fun <reified E : Enum<E>> enum(key: String, def: E): E =
+        sp.getString(key, null)?.let { s -> enumValues<E>().firstOrNull { it.name == s } } ?: def
+    private fun <E : Enum<E>> putEnum(key: String, v: E?) =
+        sp.edit().apply { if (v == null) remove(key) else putString(key, v.name) }.apply()
+
+    fun enabled(f: Feature): Boolean = bool(f.key, f.default)
+    fun set(f: Feature, on: Boolean) = putBool(f.key, on)
+
+    // ---- behaviour --------------------------------------------------------------------------
+
+    /** false = the island only appears when something happens; true = always there, like iOS. */
+    var showIdle: Boolean
+        get() = bool(KEY_SHOW_IDLE, false)
+        set(v) = putBool(KEY_SHOW_IDLE, v)
+    var hideFullscreen: Boolean
+        get() = bool(KEY_HIDE_FULLSCREEN, true)
+        set(v) = putBool(KEY_HIDE_FULLSCREEN, v)
+    var haptics: Boolean
+        get() = bool("haptics", true)
+        set(v) = putBool("haptics", v)
+    /** Show a second running activity as a small bubble next to the island. */
+    var splitBubble: Boolean
+        get() = bool("split", true)
+        set(v) = putBool("split", v)
+    var effect: AlertEffect
+        get() = enum("effect", AlertEffect.RING)
+        set(v) = putEnum("effect", v)
+    /** Also play the effect for system alerts (charging, ringer, …), not only notifications and calls. */
+    var effectAll: Boolean
+        get() = bool("effect_all", false)
+        set(v) = putBool("effect_all", v)
+    /** Use the real audio output for the music bars (needs the microphone permission). */
+    var realWaveform: Boolean
+        get() = bool("real_wave", false)
+        set(v) = putBool("real_wave", v)
+    var alertDuration: DurationPref
+        get() = enum("alert_duration", DurationPref.NORMAL)
+        set(v) = putEnum("alert_duration", v)
+
+    // ---- size & position (dp / percent) -----------------------------------------------------
+
+    var offsetX: Int
+        get() = int(KEY_OFFSET_X, 0)
+        set(v) = putInt(KEY_OFFSET_X, v)
+    var offsetY: Int
+        get() = int(KEY_OFFSET_Y, 0)
+        set(v) = putInt(KEY_OFFSET_Y, v)
+    var heightAdjust: Int
+        get() = int(KEY_HEIGHT, 0)
+        set(v) = putInt(KEY_HEIGHT, v)
+    var idleExtra: Int
+        get() = int(KEY_IDLE_EXTRA, 36)
+        set(v) = putInt(KEY_IDLE_EXTRA, v)
+    /** Width of the small (compact) island, percent of normal. */
+    var compactScale: Int
+        get() = int("compact_scale", 100)
+        set(v) = putInt("compact_scale", v)
+    /** Width of the big (expanded) island, percent of the screen. */
+    var expandedWidth: Int
+        get() = int("expanded_width", 96)
+        set(v) = putInt("expanded_width", v)
+    /** Corner radius of the big island in dp. */
+    var expandedRadius: Int
+        get() = int("expanded_radius", 40)
+        set(v) = putInt("expanded_radius", v)
+
+    fun resetLayout() = sp.edit().apply {
+        listOf(KEY_OFFSET_X, KEY_OFFSET_Y, KEY_HEIGHT, KEY_IDLE_EXTRA, "compact_scale", "expanded_width", "expanded_radius")
+            .forEach(::remove)
+    }.apply()
+
+    // ---- look -------------------------------------------------------------------------------
+
+    var style: IslandStyle
+        get() = enum(KEY_STYLE, IslandStyle.BLACK)
+        set(v) = putEnum(KEY_STYLE, v)
+    var customColor: Int
+        get() = int("custom_color", ISLAND_COLORS[2])
+        set(v) = putInt("custom_color", v)
+    /** 0 = automatic (white, or wallpaper accent with Material You). */
+    var accent: Int
+        get() = int("accent", 0)
+        set(v) = putInt("accent", v)
+    var outline: Outline
+        get() = enum("outline", Outline.NONE)
+        set(v) = putEnum("outline", v)
+    var animStyle: AnimStyle
+        get() = enum("anim_style", AnimStyle.SPRING)
+        set(v) = putEnum("anim_style", v)
+    /** Animation speed in percent: 50 = slow, 100 = normal, 200 = fast. */
+    var animSpeed: Int
+        get() = int(KEY_ANIM_SPEED, 100)
+        set(v) = putInt(KEY_ANIM_SPEED, v)
+
+    // ---- gestures & shortcuts ---------------------------------------------------------------
+
+    fun gesture(g: Gesture): GestureAction = enum(g.key, g.default)
+    fun setGesture(g: Gesture, a: GestureAction) = putEnum(g.key, a)
+
+    /** Package names for the shortcuts card, in order (max 6). */
+    var shortcuts: List<String>
+        get() = sp.getString(KEY_SHORTCUTS, "")!!.split(',').filter { it.isNotBlank() }
+        set(v) = sp.edit().putString(KEY_SHORTCUTS, v.take(MAX_SHORTCUTS).joinToString(",")).apply()
+
+    // ---- per built-in activity --------------------------------------------------------------
+
+    fun actRule(f: Feature) = ActRule(
+        size = enum("act.${f.key}.size", if (f.defaultBig) IslandSize.BIG else IslandSize.SMALL),
+        color = int("act.${f.key}.color", 0),
+        anim = sp.getString("act.${f.key}.anim", null)?.let { s -> AnimStyle.entries.firstOrNull { it.name == s } },
+        effect = sp.getString("act.${f.key}.effect", null)?.let { s -> AlertEffect.entries.firstOrNull { it.name == s } },
+    )
+    fun setActEffect(f: Feature, v: AlertEffect?) = putEnum("act.${f.key}.effect", v)
+
+    // ---- per notification type ----------------------------------------------------------------
+
+    fun kindRule(k: LiveKind) = KindRule(
+        enabled = bool("kind.${k.name}.on", true),
+        size = sp.getString("kind.${k.name}.size", null)?.let { s -> IslandSize.entries.firstOrNull { it.name == s } },
+        color = int("kind.${k.name}.color", 0),
+        anim = sp.getString("kind.${k.name}.anim", null)?.let { s -> AnimStyle.entries.firstOrNull { it.name == s } },
+        effect = sp.getString("kind.${k.name}.effect", null)?.let { s -> AlertEffect.entries.firstOrNull { it.name == s } },
+    )
+    fun setKindOn(k: LiveKind, v: Boolean) = putBool("kind.${k.name}.on", v)
+    fun setKindSize(k: LiveKind, v: IslandSize?) = putEnum("kind.${k.name}.size", v)
+    fun setKindColor(k: LiveKind, v: Int) = putInt("kind.${k.name}.color", v)
+    fun setKindAnim(k: LiveKind, v: AnimStyle?) = putEnum("kind.${k.name}.anim", v)
+    fun setKindEffect(k: LiveKind, v: AlertEffect?) = putEnum("kind.${k.name}.effect", v)
+
+    /** Effective values for a type: its own setting, else its group's. */
+    fun kindSize(k: LiveKind) = kindRule(k).size ?: actRule(k.feature).size
+    fun kindColor(k: LiveKind) = kindRule(k).color.takeIf { it != 0 } ?: actRule(k.feature).color.takeIf { it != 0 }
+    fun kindAnim(k: LiveKind) = kindRule(k).anim ?: actRule(k.feature).anim
+    fun kindEffect(k: LiveKind) = kindRule(k).effect ?: actRule(k.feature).effect
+    fun kindOn(k: LiveKind) = enabled(k.feature) && kindRule(k).enabled
+    fun setActSize(f: Feature, v: IslandSize) = putEnum("act.${f.key}.size", v)
+    fun setActColor(f: Feature, v: Int) = putInt("act.${f.key}.color", v)
+    fun setActAnim(f: Feature, v: AnimStyle?) = putEnum("act.${f.key}.anim", v)
+
+    // ---- per app ----------------------------------------------------------------------------
+
+    fun appRule(pkg: String) = AppRule(
+        show = enum("app.$pkg.show", TriState.DEFAULT),
+        music = bool("app.$pkg.music", true),
+        size = enum("app.$pkg.size", IslandSize.BIG),
+        icon = enum("app.$pkg.icon", IconMode.PICTURE),
+        color = int("app.$pkg.color", 0),
+        anim = sp.getString("app.$pkg.anim", null)?.let { s -> AnimStyle.entries.firstOrNull { it.name == s } },
+        duration = sp.getString("app.$pkg.duration", null)?.let { s -> DurationPref.entries.firstOrNull { it.name == s } },
+        reply = bool("app.$pkg.reply", true),
+    )
+    fun setAppShow(pkg: String, v: TriState) = putEnum("app.$pkg.show", v)
+    fun setAppMusic(pkg: String, v: Boolean) = putBool("app.$pkg.music", v)
+    fun setAppSize(pkg: String, v: IslandSize) = putEnum("app.$pkg.size", v)
+    fun setAppIcon(pkg: String, v: IconMode) = putEnum("app.$pkg.icon", v)
+    fun setAppColor(pkg: String, v: Int) = putInt("app.$pkg.color", v)
+    fun setAppAnim(pkg: String, v: AnimStyle?) = putEnum("app.$pkg.anim", v)
+    fun setAppDuration(pkg: String, v: DurationPref?) = putEnum("app.$pkg.duration", v)
+    fun setAppReply(pkg: String, v: Boolean) = putBool("app.$pkg.reply", v)
+    fun appEffect(pkg: String): AlertEffect? =
+        sp.getString("app.$pkg.effect", null)?.let { s -> AlertEffect.entries.firstOrNull { it.name == s } }
+    fun setAppEffect(pkg: String, v: AlertEffect?) = putEnum("app.$pkg.effect", v)
+    fun hasAppRule(pkg: String) = sp.all.keys.any { it.startsWith("app.$pkg.") }
+    fun resetApp(pkg: String) = sp.edit().apply { sp.all.keys.filter { it.startsWith("app.$pkg.") }.forEach(::remove) }.apply()
+
+    /** Whether notifications from [pkg] should appear at all. */
+    fun appNotificationsOn(pkg: String): Boolean = when (appRule(pkg).show) {
+        TriState.ON -> true
+        TriState.OFF -> false
+        TriState.DEFAULT -> enabled(Feature.NOTIFICATIONS)
+    }
+
+    companion object {
+        const val MAX_SHORTCUTS = 6
+        const val KEY_STYLE = "style"
+        const val KEY_ANIM_SPEED = "anim_speed"
+        const val KEY_SHORTCUTS = "shortcuts"
+        const val FEATURE_PREFIX = "f_"
+        const val KEY_SHOW_IDLE = "show_idle"
+        const val KEY_HIDE_FULLSCREEN = "hide_fullscreen"
+        const val KEY_OFFSET_X = "offset_x"
+        const val KEY_OFFSET_Y = "offset_y"
+        const val KEY_HEIGHT = "height_adj"
+        const val KEY_IDLE_EXTRA = "idle_extra"
+
+        /** Keys that only change colours / look (re-theme without moving anything). */
+        val LOOK_KEYS = setOf(KEY_STYLE, KEY_ANIM_SPEED, "custom_color", "accent", "outline", "anim_style", "effect", "effect_all", "real_wave")
+    }
+}
