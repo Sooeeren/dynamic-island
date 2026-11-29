@@ -223,7 +223,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             key.startsWith("act.") || key.startsWith("app.") || key.startsWith("kind.") -> { rebindAll(); media.refresh(); notifications.rescan() }
             key.startsWith("g_") || key == "split" || key == "haptics" || key == Prefs.KEY_SHOW_IDLE ||
                 key == Prefs.KEY_HIDE_FULLSCREEN || key == "alert_duration" -> { view.haptics = prefs.haptics; render() }
-            key == Prefs.KEY_SHORTCUTS -> Unit
+            key == Prefs.KEY_SHORTCUTS || key == "entrance" -> Unit
             else -> refreshGeometry()
         }
     }
@@ -368,16 +368,22 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             if (sel != null && sel.priority < a.priority) selectedKey = null
         }
         render()
-        if (isNew && a.key != DEMO_KEY && flies(a)) {
-            val intoBubble = primary()?.key != a.key && secondary(primary())?.key == a.key
-            view.flyIn(card.minimalIcon(), intoBubble)
+        if (isNew && a.key != DEMO_KEY) {
+            val style = forcedEntrance ?: entranceFor(a)
+            if (style != Entrance.NONE) {
+                val intoBubble = primary()?.key != a.key && secondary(primary())?.key == a.key
+                view.enter(style, card.minimalIcon(), intoBubble)
+            }
         }
     }
 
-    private fun flies(a: IslandActivity): Boolean = when (a) {
-        is IslandActivity.Live -> prefs.flies(a.kind.feature, a.kind, a.packageName)
-        is IslandActivity.Music -> prefs.flies(Feature.MUSIC, null, a.packageName)
-        else -> prefs.flies(featureOf(a), null, null)
+    /** Set while a settings preview runs, so it shows the style being picked. */
+    private var forcedEntrance: Entrance? = null
+
+    private fun entranceFor(a: IslandActivity): Entrance = when (a) {
+        is IslandActivity.Live -> prefs.entranceFor(a.kind.feature, a.kind, a.packageName)
+        is IslandActivity.Music -> prefs.entranceFor(Feature.MUSIC, null, a.packageName)
+        else -> prefs.entranceFor(featureOf(a), null, null)
     }
 
     fun removeOngoing(key: String) {
@@ -1075,6 +1081,17 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
 
     fun preview(kind: Preview) = Previews.run(this, kind)
 
+    /** Settings: plays [style] by starting the music preview afresh (the island shrinks first). */
+    fun previewEntrance(style: Entrance) {
+        val again = has(PREVIEW_MUSIC)
+        removeOngoing(PREVIEW_MUSIC)
+        handler.postDelayed({
+            forcedEntrance = style
+            Previews.run(this, Preview.MUSIC)
+            forcedEntrance = null
+        }, if (again) 450 else 0)
+    }
+
     internal fun openControls() = openPanel(controlsCard)
     internal fun openShortcuts() = openPanel(shortcutsCard)
 
@@ -1092,5 +1109,6 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         /** Face unlock gives up after a few seconds; so does the scan animation. */
         private const val FACE_SCAN_MS = 6000L
         const val DEMO_KEY = "demo"
+        const val PREVIEW_MUSIC = "preview_music"
     }
 }

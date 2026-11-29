@@ -450,10 +450,10 @@ class MainActivity : Activity() {
             controller?.preview(Preview.NOTIFICATION)
         })
         ui.add(anim, ui.sliderRow("Speed", 50, 200, prefs.animSpeed, "%") { prefs.animSpeed = it })
-        ui.add(anim, ui.switchRow("Fly-in", "New activities (music, timers, deliveries …) fly up into the island, " +
-            "like a window opening on a Mac", prefs.flyIn) { on ->
-            prefs.flyIn = on
-            if (on) controller?.preview(Preview.MUSIC)
+        ui.add(anim, ui.chipsRow("Entrance", Entrance.entries.map { it.title }, prefs.entrance.ordinal,
+            "How new activities (music, timers, deliveries …) appear. Tap one to see it.") {
+            prefs.entrance = Entrance.entries[it]
+            if (prefs.entrance != Entrance.NONE) controller?.previewEntrance(prefs.entrance)
         })
         ui.add(anim, ui.chipsRow("Alerts stay", DurationPref.entries.map { it.title }, prefs.alertDuration.ordinal) {
             prefs.alertDuration = DurationPref.entries[it]
@@ -557,8 +557,12 @@ class MainActivity : Activity() {
                 prefs.setActEffect(f, if (it == 0) null else AlertEffect.entries[it - 1])
             })
             if (isOngoing(f) || f == Feature.PRIVACY || f == Feature.SHELF) {
-                ui.add(look, ui.chipsRow("Fly-in", listOf("Default (${if (prefs.flyIn) "on" else "off"})", "On", "Off"),
-                    prefs.actFly(f).ordinal, "Flies up into the island when it starts.") { prefs.setActFly(f, TriState.entries[it]) })
+                ui.add(look, ui.chipsRow("Entrance", listOf("Default (${prefs.entrance.title})") + Entrance.entries.map { it.title },
+                    prefs.actEntrance(f)?.let { it.ordinal + 1 } ?: 0, "How it appears when it starts.") {
+                    val e = if (it == 0) null else Entrance.entries[it - 1]
+                    prefs.setActEntrance(f, e)
+                    if (e != null && e != Entrance.NONE) controller?.previewEntrance(e)
+                })
             }
             val kinds = LiveKind.entries.filter { it.feature == f }
             if (kinds.isNotEmpty()) {
@@ -607,8 +611,11 @@ class MainActivity : Activity() {
             prefs.setKindEffect(k, if (it == 0) null else AlertEffect.entries[it - 1])
         })
         if (ongoingKind) {
-            ui.add(look, ui.chipsRow("Fly-in", listOf("Like group", "On", "Off"), prefs.kindFly(k).ordinal) {
-                prefs.setKindFly(k, TriState.entries[it])
+            ui.add(look, ui.chipsRow("Entrance", listOf("Like group") + Entrance.entries.map { it.title },
+                prefs.kindEntrance(k)?.let { it.ordinal + 1 } ?: 0) {
+                val e = if (it == 0) null else Entrance.entries[it - 1]
+                prefs.setKindEntrance(k, e)
+                if (e != null && e != Entrance.NONE) controller?.previewEntrance(e)
             })
         }
         c.addView(ui.button("Test it") {
@@ -744,8 +751,13 @@ class MainActivity : Activity() {
         ui.add(look, ui.chipsRow("Effect", listOf("Default") + AlertEffect.entries.map { it.title }, appFx?.let { it.ordinal + 1 } ?: 0) {
             prefs.setAppEffect(pkg, if (it == 0) null else AlertEffect.entries[it - 1])
         })
-        ui.add(look, ui.chipsRow("Fly-in", listOf("Default", "On", "Off"), prefs.appFly(pkg).ordinal,
-            "For music and live activities (deliveries, timers …) from this app.") { prefs.setAppFly(pkg, TriState.entries[it]) })
+        ui.add(look, ui.chipsRow("Entrance", listOf("Default") + Entrance.entries.map { it.title },
+            prefs.appEntrance(pkg)?.let { it.ordinal + 1 } ?: 0,
+            "How music and live activities (deliveries, timers …) from this app appear.") {
+            val e = if (it == 0) null else Entrance.entries[it - 1]
+            prefs.setAppEntrance(pkg, e)
+            if (e != null && e != Entrance.NONE) controller?.previewEntrance(e)
+        })
         ui.add(look, ui.chipsRow("How long", listOf("Default") + DurationPref.entries.map { it.title }, r.duration?.let { it.ordinal + 1 } ?: 0) {
             prefs.setAppDuration(pkg, if (it == 0) null else DurationPref.entries[it - 1])
         })

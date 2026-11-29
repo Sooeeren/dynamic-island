@@ -38,7 +38,7 @@ These decide most design questions:
 | `IslandService` (`Services.kt`) | The accessibility service. It is only used to get a `TYPE_ACCESSIBILITY_OVERLAY` window; it reads no screen content |
 | `NotificationListener` (`Services.kt`) | Gives access to media sessions and notifications; `IslandBus` links the services and the settings screen |
 | `IslandController.kt` | The brain: windows, what to show (panel → alert → ongoing activity → idle), alert queue with levels, bubble, gestures, geometry from the display cutout, rules, previews |
-| `ui/IslandView.kt` | Draws and animates the pill (5 animation styles), the bubble, alert effects, clipping, touch / gestures |
+| `ui/IslandView.kt` | Draws and animates the pill (5 animation styles), the bubble, alert effects, entrance animations, clipping, touch / gestures |
 | `ui/Cards.kt`, `ui/MoreCards.kt` | One `Card` per activity: compact views left/right of the camera and an expanded body (music, charging, call, alert, quick controls, shortcuts, progress, timer, navigation, …) |
 | `Live.kt` | Smart notifications: `LiveKind`, `LiveClassifier` (package list + keywords + category), metric extraction, `SmartNotifications`, `LiveCard` |
 | `Extras.kt` | Shelf (drag & drop, clipboard), unlock and face scan animations, Bluetooth, real audio waveform (`Waveform`) |
@@ -107,3 +107,5 @@ Add a line when you work on this project (name, what you did, date).
   with reply from the list, camera / mic dot beside the island (2026-11-29).
 - **Claude** (Anthropic): in-app updates from GitHub releases with a daily check announced in the
   island (2026-11-29).
+- **Claude** (Anthropic): entrance animations for new activities (none by default, 8 styles) replacing
+  the fly-in switch (2026-11-29).

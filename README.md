@@ -20,7 +20,7 @@ detail of it is yours to change.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.0-7c5cff" alt="Version 0.3.0">
+  <img src="https://img.shields.io/badge/version-0.3.1-7c5cff" alt="Version 0.3.1">
   <img src="https://img.shields.io/badge/Android-11%2B-30d158" alt="Android 11+">
   <img src="https://img.shields.io/badge/Kotlin-no%20dependencies-0a84ff" alt="Kotlin, no dependencies">
   <img src="https://img.shields.io/badge/size-2.6%20MB-64748b" alt="2.6 MB">
@@ -136,8 +136,9 @@ fully charged, and a volume bar.
 - **Size & position** with a live preview: offset, height, idle width, small and big widths, corners.
 - **Look**: black (blends with the camera), Material You, or your own colour; accent colour; outline.
 - **Animation**: Spring, Bouncy, Smooth, Snappy or Fade, at any speed.
-- **Fly-in**: new activities (music, timers, deliveries …) rise from below and get pulled into the
-  island like a Mac window opening from the Dock. On or off globally, per activity, type and app.
+- **Entrance**: how new activities (music, timers, deliveries …) appear. None by default, or one of
+  8 styles: Pop, Drop, Stretch, Jelly, Flip, Ripple, Bloom and Genie. Set globally, per activity,
+  type and app.
 - **Alert effects**: a line running around the island, rainbow ring, glow, pulse, shimmer or flash.
 - **Visibility**: only during events, or always there like iOS.
 - **Gestures**: tap, double tap, long press and swipe down can each expand, open quick controls or
@@ -147,7 +148,7 @@ fully charged, and a volume bar.
 
 ## Install
 
-1. Download `DynamicIsland-0.3.0.apk` from the
+1. Download `DynamicIsland-0.3.1.apk` from the
    [latest release](https://github.com/Sooeeren/dynamic-island/releases/latest) and open it.
    If Play Protect warns you, tap **More details → Install anyway**.
 2. Open **Dynamic Island** and turn on the **Accessibility service** (it only draws the island; it

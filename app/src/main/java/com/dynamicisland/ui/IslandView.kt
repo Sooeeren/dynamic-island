@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.BlurMaskFilter
+import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Matrix
@@ -27,6 +28,7 @@ import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import com.dynamicisland.AlertEffect
 import com.dynamicisland.AnimStyle
+import com.dynamicisland.Entrance
 import com.dynamicisland.Outline
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -459,13 +461,135 @@ class IslandView(context: Context) : ViewGroup(context) {
     private var flyMs = 760L
     private var gulpMs = 260L
 
+    // ---- entrance ---------------------------------------------------------------------------
+
+    private var enterStyle = Entrance.NONE
+    private var enterStart = -1L
+    private var enterMs = 600L
+    private var enterBubble = false
+    private val enterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val camera = Camera()
+    private val enterMatrix = Matrix()
+
+    /**
+     * Plays [style] on the island (or on its bubble) as a new activity starts. Drawn on top of the
+     * normal morph, so nothing about the island's size or position changes.
+     */
+    fun enter(style: Entrance, icon: Drawable?, intoBubble: Boolean) {
+        val scale = animScale() / speed.coerceIn(0.25f, 4f)
+        if (style == Entrance.NONE || (target?.alpha ?: 0f) < 0.5f || scale <= 0f) return
+        if (style == Entrance.GENIE) { flyIn(icon, intoBubble, scale); return }
+        enterStyle = style
+        enterBubble = intoBubble
+        enterMs = (scale * when (style) {
+            Entrance.POP -> 520; Entrance.DROP -> 760; Entrance.STRETCH -> 560; Entrance.JELLY -> 820
+            Entrance.FLIP -> 620; Entrance.RIPPLE -> 900; Entrance.BLOOM -> 900; else -> 600
+        }).toLong().coerceAtLeast(1)
+        enterStart = SystemClock.uptimeMillis()
+        invalidate()
+    }
+
+    /** Progress of the running entrance, or -1. */
+    private fun enterT(): Float {
+        if (enterStart < 0) return -1f
+        val t = (SystemClock.uptimeMillis() - enterStart) / enterMs.toFloat()
+        if (t >= 1f) { enterStart = -1L; return -1f }
+        return t
+    }
+
+    /** Overshoots a little past 1 before settling, like a spring. */
+    private fun backOut(t: Float, c: Float = 1.7f): Float { val u = t - 1f; return 1f + (c + 1f) * u * u * u + c * u * u }
+
+    private fun bounceOut(t: Float): Float {
+        val n = 7.5625f; val d = 2.75f
+        return when {
+            t < 1f / d -> n * t * t
+            t < 2f / d -> { val u = t - 1.5f / d; n * u * u + 0.75f }
+            t < 2.5f / d -> { val u = t - 2.25f / d; n * u * u + 0.9375f }
+            else -> { val u = t - 2.625f / d; n * u * u + 0.984375f }
+        }
+    }
+
+    /** Transforms the canvas for the island shape [r] at entrance progress [t]; returns an alpha factor. */
+    private fun applyEnter(canvas: Canvas, r: RectF, t: Float): Float {
+        val cx = r.centerX(); val cy = r.centerY()
+        val fadeIn = smooth((t / 0.25f).coerceIn(0f, 1f))
+        return when (enterStyle) {
+            Entrance.POP -> {
+                val s = 0.3f + 0.7f * backOut(t, 2.2f)
+                canvas.scale(s, s, cx, cy); fadeIn
+            }
+            Entrance.DROP -> {
+                // Falls from above the screen edge and bounces on its spot.
+                canvas.translate(0f, -(r.bottom + context.dp(16)) * (1f - bounceOut(t))); 1f
+            }
+            Entrance.STRETCH -> {
+                // Unfolds sideways out of the camera.
+                val sx = (0.08f + 0.92f * backOut(t, 1.4f)).coerceAtLeast(0.02f)
+                val sy = 1f - 0.22f * kotlin.math.sin(Math.PI * t).toFloat()
+                canvas.scale(sx, sy, cx, cy); smooth((t / 0.15f).coerceIn(0f, 1f))
+            }
+            Entrance.JELLY -> {
+                val w = exp(-4.2f * t) * cos(2f * Math.PI.toFloat() * 2.2f * t)
+                canvas.scale(1f + 0.24f * w, 1f - 0.2f * w, cx, cy); smooth((t / 0.12f).coerceIn(0f, 1f))
+            }
+            Entrance.FLIP -> {
+                // Swings down around its top edge, like a sign flipping into place.
+                camera.save()
+                camera.setLocation(0f, 0f, -12f)
+                camera.rotateX(-95f * (1f - backOut(t, 1.3f)))
+                camera.getMatrix(enterMatrix)
+                camera.restore()
+                enterMatrix.preTranslate(-cx, -r.top)
+                enterMatrix.postTranslate(cx, r.top)
+                canvas.concat(enterMatrix); fadeIn
+            }
+            Entrance.RIPPLE -> {
+                val s = 1f + 0.08f * kotlin.math.sin(Math.PI * (t / 0.35f).coerceIn(0f, 1f)).toFloat()
+                canvas.scale(s, s, cx, cy); 1f
+            }
+            Entrance.BLOOM -> {
+                val s = 0.9f + 0.1f * smooth((t / 0.5f).coerceIn(0f, 1f))
+                canvas.scale(s, s, cx, cy); smooth((t / 0.4f).coerceIn(0f, 1f))
+            }
+            else -> 1f
+        }
+    }
+
+    /** Extra light around the island for Ripple and Bloom, drawn outside the island's transform. */
+    private fun drawEnterExtras(canvas: Canvas, r: RectF, radius: Float, t: Float, behind: Boolean) {
+        when {
+            enterStyle == Entrance.BLOOM && behind -> {
+                val grow = context.dp(8) * (1f - (1f - t).pow(3))
+                enterPaint.style = Paint.Style.FILL
+                enterPaint.color = accentColor
+                enterPaint.alpha = (85 * kotlin.math.sin(Math.PI * t).toFloat()).roundToInt().coerceIn(0, 255)
+                enterPaint.maskFilter = BlurMaskFilter(context.dp(10), BlurMaskFilter.Blur.NORMAL)
+                canvas.drawRoundRect(r.left - grow, r.top - grow, r.right + grow, r.bottom + grow, radius + grow, radius + grow, enterPaint)
+                enterPaint.maskFilter = null
+            }
+            enterStyle == Entrance.RIPPLE && !behind -> {
+                enterPaint.style = Paint.Style.STROKE
+                enterPaint.maskFilter = null
+                for (i in 0..1) {
+                    val q = ((t - i * 0.2f) / 0.8f).coerceIn(0f, 1f)
+                    if (q <= 0f || q >= 1f) continue
+                    val grow = context.dp(3) + context.dp(36) * (1f - (1f - q).pow(2))
+                    enterPaint.strokeWidth = context.dp(2.4f) * (1f - q) + context.dp(0.6f)
+                    enterPaint.color = accentColor
+                    enterPaint.alpha = (230 * (1f - q).pow(1.4f)).roundToInt().coerceIn(0, 255)
+                    canvas.drawRoundRect(r.left - grow, r.top - grow, r.right + grow, r.bottom + grow, radius + grow, radius + grow, enterPaint)
+                }
+            }
+        }
+    }
+
     /**
      * A tile rises from below and is sucked into the island through a narrowing neck, like a Mac
      * window minimising into the Dock (in reverse direction). Purely drawn: no window moves.
      */
-    fun flyIn(icon: Drawable?, intoBubble: Boolean) {
-        val scale = animScale() / speed.coerceIn(0.25f, 4f)
-        if (flyFloor <= 0f || (target?.alpha ?: 0f) < 0.5f || scale <= 0f) return
+    private fun flyIn(icon: Drawable?, intoBubble: Boolean, scale: Float) {
+        if (flyFloor <= 0f) return
         flyMs = (760 * scale).toLong().coerceAtLeast(1)
         gulpMs = (260 * scale).toLong().coerceAtLeast(1)
         flyIcon = icon?.constantState?.newDrawable()?.mutate() ?: icon
@@ -647,13 +771,20 @@ class IslandView(context: Context) : ViewGroup(context) {
         // Drawn first so the island covers the neck where the tile merges into it.
         val flying = drawFly(canvas, ox, oy)
         val gulp = gulpScale()
-        if (flying || gulp > 0f) postInvalidateOnAnimation()
+        val en = enterT()
+        if (flying || gulp > 0f || en >= 0f) postInvalidateOnAnimation()
 
         // Second-activity bubble.
         if (curBubbleAlpha > 0.01f && curBubble.width() > 1f) {
             tmpB.set(curBubble.left - ox, curBubble.top - oy, curBubble.right - ox, curBubble.bottom - oy)
             val r = min(tmpB.width(), tmpB.height()) / 2
-            paint.alpha = (curBubbleAlpha * 255 * fadeMul).roundToInt().coerceIn(0, 255)
+            val bubbleSave = canvas.save()
+            var enterA = 1f
+            if (en >= 0f && enterBubble) {
+                drawEnterExtras(canvas, tmpB, r, en, behind = true)
+                enterA = applyEnter(canvas, tmpB, en)
+            }
+            paint.alpha = (curBubbleAlpha * 255 * fadeMul * enterA).roundToInt().coerceIn(0, 255)
             canvas.drawRoundRect(tmpB, r, r, paint)
             bubbleIcon?.let { icon ->
                 val inset = tmpB.height() * 0.24f
@@ -665,9 +796,11 @@ class IslandView(context: Context) : ViewGroup(context) {
                 icon.draw(canvas)
                 canvas.restoreToCount(save)
             }
+            canvas.restoreToCount(bubbleSave)
+            if (en >= 0f && enterBubble) drawEnterExtras(canvas, tmpB, r, en, behind = false)
         }
 
-        val a = curAlpha * fadeMul
+        var a = curAlpha * fadeMul
         if (a <= 0.004f) { drawPrivacyDot(canvas, ox, oy); return }
         tmp.set(cur.left - ox, cur.top - oy, cur.right - ox, cur.bottom - oy)
         if (screenWidth > 0) {
@@ -677,7 +810,10 @@ class IslandView(context: Context) : ViewGroup(context) {
         if (tmp.width() <= 0f || tmp.height() <= 0f) { drawPrivacyDot(canvas, ox, oy); return }
         val r = curRadius.coerceIn(0f, min(tmp.width(), tmp.height()) / 2f)
         val et = effectT()
+        val islandEnter = en >= 0f && !enterBubble
+        if (islandEnter) drawEnterExtras(canvas, tmp, r, en, behind = true)
         val outer = canvas.save()
+        if (islandEnter) a *= applyEnter(canvas, tmp, en)
         if (gulp > 0f) canvas.scale(1f + 0.035f * gulp, 1f + 0.09f * gulp, tmp.centerX(), tmp.top)
         if (et >= 0f) {
             drawEffectBehind(canvas, tmp, r, et)
@@ -704,6 +840,7 @@ class IslandView(context: Context) : ViewGroup(context) {
         canvas.restoreToCount(save)
         if (et >= 0f && effect != AlertEffect.SHIMMER) drawEffectOver(canvas, tmp, r, et)
         canvas.restoreToCount(outer)
+        if (islandEnter) drawEnterExtras(canvas, tmp, r, en, behind = false)
         drawPrivacyDot(canvas, ox, oy)
         if (et >= 0f) postInvalidateOnAnimation()
     }

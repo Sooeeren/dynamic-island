@@ -34,10 +34,10 @@ internal object Previews {
                 val art = art()
                 c.setOngoing(IslandActivity.Music(
                     "Midnight Drive", "Preview Artist", art, null, true, 42_000, now, 1f, 214_000,
-                    accentFrom(art), null, null, key = "preview_music"))
-                c.selectedKey = "preview_music"
+                    accentFrom(art), null, null, key = IslandController.PREVIEW_MUSIC))
+                c.selectedKey = IslandController.PREVIEW_MUSIC
                 c.render()
-                removeLater(c, "preview_music", 15_000)
+                removeLater(c, IslandController.PREVIEW_MUSIC, 15_000)
             }
             Preview.CHARGING -> {
                 c.setOngoing(IslandActivity.Charging(72, false, 47 * 60_000L, key = "preview_charging"))
