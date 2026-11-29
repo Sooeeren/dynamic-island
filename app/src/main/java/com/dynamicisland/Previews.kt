@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
 import android.os.SystemClock
 import com.dynamicisland.ui.Palette
 import com.dynamicisland.ui.accentFrom
@@ -17,7 +18,8 @@ enum class Preview(val title: String) {
     REPLY("Reply"), DOWNLOAD("Download"), TIMER("Timer"), NAVIGATION("Navigation"), CONTROLS("Controls"),
     SHORTCUTS("Shortcuts"), SILENT("Silent"), FLASHLIGHT("Flashlight"),
     DELIVERY("Delivery"), RIDE("Ride"), FLIGHT("Flight"), SPORTS("Sports"), WORKOUT("Workout"), RECORDING("Recording"),
-    ALARM("Alarm"), DOORBELL("Doorbell"), EV("EV charging"), PRINT("3D print"), UNLOCK("Unlock"), SHELF("Shelf"),
+    ALARM("Alarm"), DOORBELL("Doorbell"), EV("EV charging"), PRINT("3D print"), UNLOCK("Unlock"), FACE_SCAN("Face scan"),
+    MESSAGES("Unreplied messages"), PRIVACY("Camera & mic"), SHELF("Shelf"),
     BUSY("Everything at once"),
 }
 
@@ -110,6 +112,30 @@ internal object Previews {
             Preview.DOORBELL -> c.alert(AlertData(ctx.icon(R.drawable.ic_home), 0xFFFF9F0A.toInt(), "Front door",
                 "Someone is at your door", AlertStyle.BANNER, 5000, group = "preview_door", level = AlertLevel.HIGH), Feature.SMART_HOME)
             Preview.UNLOCK -> c.showUnlock()
+            Preview.FACE_SCAN -> {
+                c.showFaceScan()
+                c.handler.postDelayed({ c.showUnlock() }, 2600)
+            }
+            Preview.PRIVACY -> {
+                // Alone it is its own small pill; next to music it shrinks to the dot.
+                c.setOngoing(IslandActivity.Privacy(camera = true, mic = false))
+                c.handler.postDelayed({ run(c, Preview.MUSIC) }, 2500)
+                c.handler.postDelayed({ c.setOngoing(IslandActivity.Privacy(camera = false, mic = true)) }, 6000)
+                removeLater(c, KEY_PRIVACY, 11_000)
+            }
+            Preview.MESSAGES -> {
+                val chats = listOf(
+                    Triple("Sam", "Are you coming tonight?", 0xFF0A84FF.toInt()),
+                    Triple("Mia", "Can you send me the photos?", 0xFFFF375F.toInt()),
+                )
+                for ((i, chat) in chats.withIndex()) {
+                    val id = "preview_chat_$i"
+                    c.messages.add(Chat(id, ctx.packageName, chat.first, chat.second,
+                        BitmapDrawable(ctx.resources, avatar(chat.first.first(), chat.third)),
+                        open = { c.messages.remove(id) }, reply = { }))
+                    c.handler.postDelayed({ c.messages.remove(id) }, 20_000)
+                }
+            }
             Preview.SHELF -> c.shelf.addClip(android.content.ClipData.newPlainText("Shelf", "https://example.com/an-interesting-article"))
             Preview.CONTROLS -> c.openControls()
             Preview.SHORTCUTS -> c.openShortcuts()
@@ -190,6 +216,21 @@ internal object Previews {
     }
 
     private fun removeLater(c: IslandController, key: String, ms: Long) = c.handler.postDelayed({ c.removeOngoing(key) }, ms)
+
+    /** A round contact picture with an initial, like messaging apps use. */
+    private fun avatar(letter: Char, color: Int): Bitmap {
+        val b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b)
+        cv.drawCircle(48f, 48f, 48f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = Palette.WHITE
+            textSize = 46f
+            textAlign = Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 600, false)
+        }
+        cv.drawText(letter.toString(), 48f, 48f - (p.ascent() + p.descent()) / 2, p)
+        return b
+    }
 
     private fun art(): Bitmap {
         val b = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)

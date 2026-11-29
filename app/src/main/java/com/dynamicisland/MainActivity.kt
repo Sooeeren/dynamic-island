@@ -393,6 +393,8 @@ class MainActivity : Activity() {
         Feature.ALARMS -> R.drawable.ic_alarm
         Feature.SMART_HOME -> R.drawable.ic_home
         Feature.UNLOCK -> R.drawable.ic_lock_open
+        Feature.FACE_SCAN -> R.drawable.ic_face_scan
+        Feature.MESSAGES -> R.drawable.ic_chat
         Feature.BLUETOOTH -> R.drawable.ic_bluetooth
         Feature.SHELF -> R.drawable.ic_inbox
     }
@@ -407,10 +409,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun hasSize(f: Feature) = f !in setOf(Feature.NOTIFICATIONS, Feature.VOLUME, Feature.PRIVACY, Feature.UNLOCK, Feature.SHELF)
+    private fun hasSize(f: Feature) = f !in setOf(Feature.NOTIFICATIONS, Feature.VOLUME, Feature.PRIVACY, Feature.UNLOCK, Feature.FACE_SCAN, Feature.SHELF)
     private fun hasColor(f: Feature) = f !in setOf(Feature.NOTIFICATIONS, Feature.CALLS, Feature.PRIVACY)
     private fun isOngoing(f: Feature) = f in setOf(Feature.MUSIC, Feature.CALLS, Feature.CHARGING, Feature.HOTSPOT, Feature.FLASHLIGHT,
-        Feature.LIVE, Feature.DELIVERY, Feature.TRAVEL, Feature.SPORTS, Feature.WORKOUT, Feature.RECORDING, Feature.ALARMS)
+        Feature.LIVE, Feature.DELIVERY, Feature.TRAVEL, Feature.SPORTS, Feature.WORKOUT, Feature.RECORDING, Feature.ALARMS,
+        Feature.MESSAGES)
 
     private fun activities(c: LinearLayout) {
         header(c, "Live activities", "Choose what appears in the island and how each one looks.")
@@ -546,12 +549,15 @@ class MainActivity : Activity() {
             Feature.ALARMS -> { { ctl.preview(Preview.ALARM) } }
             Feature.SMART_HOME -> { { ctl.preview(Preview.DOORBELL) } }
             Feature.UNLOCK -> { { ctl.preview(Preview.UNLOCK) } }
+            Feature.FACE_SCAN -> { { ctl.preview(Preview.FACE_SCAN) } }
+            Feature.MESSAGES -> { { ctl.preview(Preview.MESSAGES) } }
             Feature.SHELF -> { { ctl.preview(Preview.SHELF) } }
             Feature.BLUETOOTH -> { {
                 ctl.alert(AlertData(icon(R.drawable.ic_bluetooth), Palette.BLUE, "Smartwatch", "Connected",
                     AlertStyle.BANNER, 3000, group = "audio"), Feature.BLUETOOTH)
             } }
-            Feature.VOLUME, Feature.PRIVACY -> null
+            Feature.PRIVACY -> { { ctl.preview(Preview.PRIVACY) } }
+            Feature.VOLUME -> null
         }
     }
 

@@ -145,10 +145,28 @@ sealed class IslandActivity {
         override val priority get() = 20
     }
 
+    /** Conversations waiting for an answer, newest first. */
+    data class Messages(val chats: List<Chat>, override val key: String = KEY_MESSAGES) : IslandActivity() {
+        override val priority get() = 52
+    }
+
     data class Action(val title: String, val intent: PendingIntent?)
 }
 
+/** One unanswered conversation (one messaging notification). [id] is the notification key. */
+data class Chat(
+    val id: String,
+    val packageName: String,
+    val title: String,
+    val text: String,
+    val icon: Drawable?,
+    val open: (() -> Unit)?,
+    val reply: ((String) -> Unit)?,
+)
+
 const val KEY_SHELF = "shelf"
+
+const val KEY_MESSAGES = "messages"
 
 const val KEY_PRIVACY = "privacy"
 

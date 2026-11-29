@@ -128,6 +128,16 @@ class IslandView(context: Context) : ViewGroup(context) {
     var screenWidth = 0f
     var haptics = true
 
+    /**
+     * Camera / mic in use: a green or orange dot (0 = none) beside the island, like iOS. Drawn
+     * here rather than as an activity so it stays visible whatever the island shows.
+     */
+    var privacyDot = 0
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** Vertical centre of the band around the camera. */
+    var bandCenterY = 0f
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
     private val windowBounds = Rect()
     private val cur = RectF()
     private var curRadius = 0f
@@ -658,13 +668,13 @@ class IslandView(context: Context) : ViewGroup(context) {
         }
 
         val a = curAlpha * fadeMul
-        if (a <= 0.004f) return
+        if (a <= 0.004f) { drawPrivacyDot(canvas, ox, oy); return }
         tmp.set(cur.left - ox, cur.top - oy, cur.right - ox, cur.bottom - oy)
         if (screenWidth > 0) {
             tmp.left = max(tmp.left, margin - ox)
             tmp.right = min(tmp.right, screenWidth - margin - ox)
         }
-        if (tmp.width() <= 0f || tmp.height() <= 0f) return
+        if (tmp.width() <= 0f || tmp.height() <= 0f) { drawPrivacyDot(canvas, ox, oy); return }
         val r = curRadius.coerceIn(0f, min(tmp.width(), tmp.height()) / 2f)
         val et = effectT()
         val outer = canvas.save()
@@ -694,7 +704,20 @@ class IslandView(context: Context) : ViewGroup(context) {
         canvas.restoreToCount(save)
         if (et >= 0f && effect != AlertEffect.SHIMMER) drawEffectOver(canvas, tmp, r, et)
         canvas.restoreToCount(outer)
+        drawPrivacyDot(canvas, ox, oy)
         if (et >= 0f) postInvalidateOnAnimation()
+    }
+
+    /** Right of the island (and its bubble); inside the top corner when a wide card leaves no room. */
+    private fun drawPrivacyDot(canvas: Canvas, ox: Float, oy: Float) {
+        if (privacyDot == 0) return
+        val rad = context.dp(3.5f)
+        var right = cur.right
+        if (curBubbleAlpha > 0.01f) right = max(right, curBubble.right)
+        var x = right + context.dp(7) + rad
+        if (screenWidth > 0 && x + rad > screenWidth - context.dp(6)) x = cur.right - context.dp(24)
+        dotPaint.color = privacyDot
+        canvas.drawCircle(x - ox, bandCenterY - oy, rad, dotPaint)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

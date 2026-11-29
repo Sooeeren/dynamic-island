@@ -174,8 +174,10 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     val dev = DeviceControls(service, handler)
     val shelf = Shelf(this)
     val smart = SmartNotifications(this)
+    val messages = UnrepliedMessages(this)
     private val dropCard by lazy { DropCard(ctx) }
     private val unlockCard by lazy { UnlockCard(ctx) }
+    private val faceCard by lazy { FaceScanCard(ctx) }
     /** Something is being dragged anywhere on screen: the island turns into a drop target. */
     private var dragging = false
     private val controlsCard by lazy { QuickControlsCard(ctx, this, dev) }
@@ -197,6 +199,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         VolumeSource(this) to { prefs.enabled(Feature.VOLUME) },
         PrivacySource(this) to { prefs.enabled(Feature.PRIVACY) },
         UnlockSource(this) to { prefs.enabled(Feature.UNLOCK) },
+        FaceScanSource(this) to { prefs.enabled(Feature.FACE_SCAN) },
         BluetoothSource(this) to { prefs.enabled(Feature.BLUETOOTH) },
     )
 
@@ -206,6 +209,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         if (!prefs.enabled(Feature.CALLS)) ongoing.keys.filter { it.startsWith("call:") }.forEach(::removeOngoing)
         if (!prefs.enabled(Feature.LIVE)) ongoing.keys.filter { it.startsWith("live:") }.forEach(::removeOngoing)
         if (!prefs.enabled(Feature.SHELF)) shelf.clear()
+        if (!prefs.enabled(Feature.MESSAGES)) messages.clear()
         notifications.rescan()
         media.refresh()
         render()
@@ -325,6 +329,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         is IslandActivity.Privacy -> Feature.PRIVACY
         is IslandActivity.Live -> a.kind.feature
         is IslandActivity.Shelf -> Feature.SHELF
+        is IslandActivity.Messages -> Feature.MESSAGES
     }
 
     private fun applyRule(card: Card, a: IslandActivity) {
@@ -671,9 +676,9 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private fun primary(): IslandActivity? =
         selectedKey?.let { ongoing[it] } ?: ongoing.values.maxByOrNull { it.priority }
 
-    /** The activity shown in the side bubble: the next most important one. */
+    /** The activity shown in the side bubble: the next most important one (camera / mic has its dot instead). */
     private fun secondary(p: IslandActivity?): IslandActivity? =
-        if (!prefs.splitBubble || p == null) null else sortedOngoing().firstOrNull { it.key != p.key }
+        if (!prefs.splitBubble || p == null) null else sortedOngoing().firstOrNull { it.key != p.key && it.key != KEY_PRIVACY }
 
     // ---- rendering -------------------------------------------------------------------------
 
@@ -689,6 +694,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         is IslandActivity.Privacy -> PrivacyCard(ctx)
         is IslandActivity.Live -> LiveCard(ctx)
         is IslandActivity.Shelf -> ShelfCard(ctx, this)
+        is IslandActivity.Messages -> MessagesCard(ctx, this)
     }
 
     private val gesturesActive
@@ -721,7 +727,17 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         view.doubleTapEnabled = pnl == null && cur == null && !expanded &&
             prefs.gesture(Gesture.DOUBLE_TAP) != GestureAction.NONE
         setTouchable(spec.touchable)
+        view.bandCenterY = geo.top + geo.h / 2
+        view.privacyDot = privacyDot(spec)
         view.present(spec)
+    }
+
+    /** The camera / mic dot, unless the island already shows that activity itself. */
+    private fun privacyDot(spec: Spec): Int {
+        val priv = ongoing[KEY_PRIVACY] as? IslandActivity.Privacy ?: return 0
+        if (!geo.portrait || faceScanShowing()) return 0 // face unlock uses the camera too
+        if (spec.card != null && spec.card === cards[KEY_PRIVACY]) return 0
+        return if (priv.camera) 0xFF30D158.toInt() else 0xFFFF9F0A.toInt()
     }
 
     private fun setTouchable(t: Boolean) {
@@ -893,10 +909,46 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     }
 
     fun showUnlock() {
+        val afterFace = faceScanShowing()
         unlockCard.accentOverride = prefs.actRule(Feature.UNLOCK).color.takeIf { it != 0 }
-        unlockCard.play()
-        showCard(unlockCard, 1700)
+        unlockCard.play(afterFace)
+        showCard(unlockCard, if (afterFace) 1300 else 1700)
     }
+
+    /** Lock screen woke up: the island "looks" for a face until unlocked, the screen goes off or it times out. */
+    fun showFaceScan() {
+        faceCard.accentOverride = prefs.actRule(Feature.FACE_SCAN).color.takeIf { it != 0 }
+        faceCard.play()
+        showCard(faceCard, FACE_SCAN_MS)
+    }
+
+    fun endFaceScan() {
+        if (faceScanShowing()) finishAlert()
+    }
+
+    private fun faceScanShowing(): Boolean {
+        val cur = current
+        return cur is Alert.Custom && cur.card === faceCard
+    }
+
+    // ---- unreplied messages ------------------------------------------------------------------
+
+    /** Opens a waiting chat as a banner with the reply field already focused. */
+    fun replyTo(chat: Chat) {
+        val reply = chat.reply ?: return
+        if (replyCard != null) return
+        val d = AlertData(chat.icon, null, chat.title, chat.text, AlertStyle.BANNER, 8000,
+            group = "notif:" + chat.id, onClick = chat.open, reply = reply)
+        setExpanded(false, render = false)
+        closePanel(render = false)
+        queue.removeAll { it is Alert.Message && it.data.group == d.group }
+        current?.let { interrupt(it) }
+        val card = AlertCard(ctx, d, this)
+        show(Alert.Message(card, d, d.durationMs))
+        startReply(card)
+    }
+
+    fun collapse() = setExpanded(false)
 
     // ---- gestures --------------------------------------------------------------------------
 
@@ -1036,6 +1088,8 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         private const val STALE_PEEK_MS = 5000L
         private const val STALE_LOW_MS = 4000L
         private const val MAX_QUEUE = 6
+        /** Face unlock gives up after a few seconds; so does the scan animation. */
+        private const val FACE_SCAN_MS = 6000L
         const val DEMO_KEY = "demo"
     }
 }

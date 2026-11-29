@@ -40,7 +40,8 @@ These decide most design questions:
 | `ui/IslandView.kt` | Draws and animates the pill (5 animation styles), the bubble, alert effects, clipping, touch / gestures |
 | `ui/Cards.kt`, `ui/MoreCards.kt` | One `Card` per activity: compact views left/right of the camera and an expanded body (music, charging, call, alert, quick controls, shortcuts, progress, timer, navigation, …) |
 | `Live.kt` | Smart notifications: `LiveKind`, `LiveClassifier` (package list + keywords + category), metric extraction, `SmartNotifications`, `LiveCard` |
-| `Extras.kt` | Shelf (drag & drop, clipboard), unlock animation, Bluetooth, real audio waveform (`Waveform`) |
+| `Extras.kt` | Shelf (drag & drop, clipboard), unlock and face scan animations, Bluetooth, real audio waveform (`Waveform`) |
+| `Messages.kt` | Unreplied messages: `UnrepliedMessages` keeps unanswered chats as one activity, `MessagesCard`, shared `replyFor` |
 | `sources/Sources.kt` | Event sources: battery, hotspot, torch, ringer, airplane, audio devices, media sessions, calls / live notifications / replies, volume, camera & mic |
 | `sources/DeviceControls.kt` | Brightness, volume, flashlight strength, ringer, global actions for quick controls |
 | `Prefs.kt` | All settings: `Feature`, gestures, styles, effects, sizes, per-activity (`ActRule`), per-type (`KindRule`) and per-app (`AppRule`) rules |
@@ -99,3 +100,5 @@ Add a line when you work on this project (name, what you did, date).
   activities, smart notifications, settings app, two-window rendering, README (2026-11).
 - **Claude** (Anthropic): fly-in ("genie") animation for new activities, with global / activity /
   type / app settings (2026-11-28).
+- **Claude** (Anthropic): face scan animation on the lock screen, unreplied messages in the island
+  with reply from the list, camera / mic dot beside the island (2026-11-29).

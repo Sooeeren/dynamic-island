@@ -1,15 +1,20 @@
 package com.dynamicisland
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.bluetooth.BluetoothDevice
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -26,6 +31,8 @@ import com.dynamicisland.ui.startSafely
 import com.dynamicisland.ui.text
 import kotlin.math.hypot
 import kotlin.math.ln
+import kotlin.math.min
+import kotlin.math.sin
 
 // ---- Shelf: drag & drop and clipboard staging ------------------------------------------------
 
@@ -164,22 +171,147 @@ class UnlockCard(ctx: Context) : Card(ctx) {
     override val compactRight: View = trailing(label, -2, -2)
     override val expanded: View by lazy { View(ctx) }
 
-    fun play() {
+    private val openLock = Runnable { lock.setImageDrawable(ctx.icon(R.drawable.ic_lock_open, Palette.WHITE)) }
+    private val showCheck = Runnable {
         val color = accent(Palette.GREEN)
+        lock.setImageDrawable(ctx.icon(R.drawable.ic_check, color))
+        lock.scaleX = 0.4f; lock.scaleY = 0.4f
+        lock.animate().scaleX(1.15f).scaleY(1.15f).setDuration(160).withEndAction {
+            lock.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+        }.start()
+        label.setTextColor(color)
+        label.animate().alpha(1f).setDuration(200).start()
+    }
+
+    /** [afterFace]: the face scan already showed the "looking" part, so go straight to the check. */
+    fun play(afterFace: Boolean = false) {
+        lock.removeCallbacks(openLock)
+        lock.removeCallbacks(showCheck)
         lock.setImageDrawable(ctx.icon(R.drawable.ic_lock, Palette.WHITE))
         lock.scaleX = 1f; lock.scaleY = 1f
         label.alpha = 0f
-        lock.postDelayed({ lock.setImageDrawable(ctx.icon(R.drawable.ic_lock_open, Palette.WHITE)) }, 260)
-        lock.postDelayed({
-            lock.setImageDrawable(ctx.icon(R.drawable.ic_check, color))
-            lock.scaleX = 0.4f; lock.scaleY = 0.4f
-            lock.animate().scaleX(1.15f).scaleY(1.15f).setDuration(160).withEndAction {
-                lock.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-            }.start()
-            label.setTextColor(color)
-            label.animate().alpha(1f).setDuration(200).start()
-        }, 560)
+        if (afterFace) { lock.postDelayed(showCheck, 60); return }
+        lock.postDelayed(openLock, 260)
+        lock.postDelayed(showCheck, 560)
     }
+}
+
+// ---- Face scan -------------------------------------------------------------------------------
+
+/**
+ * A Face ID style glyph that "looks" for a face: the corner brackets breathe, the face
+ * features flicker and a glowing line sweeps up and down over them.
+ */
+class FaceScanView(context: Context) : View(context) {
+    var color = Palette.BLUE
+    private var startedAt = SystemClock.uptimeMillis()
+
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 1.8f
+        color = Palette.WHITE
+    }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    // Drawn in a 24 × 24 box, like the vector icons.
+    private val brackets = Path().apply {
+        moveTo(3f, 8f); lineTo(3f, 6f); quadTo(3f, 3f, 6f, 3f); lineTo(8f, 3f)
+        moveTo(16f, 3f); lineTo(18f, 3f); quadTo(21f, 3f, 21f, 6f); lineTo(21f, 8f)
+        moveTo(21f, 16f); lineTo(21f, 18f); quadTo(21f, 21f, 18f, 21f); lineTo(16f, 21f)
+        moveTo(8f, 21f); lineTo(6f, 21f); quadTo(3f, 21f, 3f, 18f); lineTo(3f, 16f)
+    }
+    private val face = Path().apply {
+        moveTo(9f, 9f); lineTo(9f, 10.5f)
+        moveTo(15f, 9f); lineTo(15f, 10.5f)
+        moveTo(12f, 9f); lineTo(12f, 13f); lineTo(11f, 13f)
+        moveTo(9f, 16f); cubicTo(10.5f, 17.3f, 13.5f, 17.3f, 15f, 16f)
+    }
+
+    fun restart() { startedAt = SystemClock.uptimeMillis(); invalidate() }
+
+    override fun onDraw(canvas: Canvas) {
+        val s = min(width, height) / 24f
+        if (s <= 0f) return
+        val t = (SystemClock.uptimeMillis() - startedAt) / 1000f
+        val breathe = 0.5f + 0.5f * sin(t * 5f)
+        canvas.save()
+        canvas.translate((width - 24 * s) / 2, (height - 24 * s) / 2)
+        canvas.scale(s, s)
+
+        val k = 1f - 0.07f * breathe
+        canvas.save()
+        canvas.scale(k, k, 12f, 12f)
+        stroke.alpha = 255
+        canvas.drawPath(brackets, stroke)
+        canvas.restore()
+
+        stroke.alpha = (110 + 110 * breathe).toInt()
+        canvas.drawPath(face, stroke)
+
+        // Sweep 5 → 19 → 5 with a short fading trail behind the line.
+        val phase = (t / SWEEP_S) % 2f
+        val down = phase < 1f
+        val p = if (down) phase else 2f - phase
+        val eased = p * p * (3 - 2 * p)
+        val y = 5f + 14f * eased
+        line.color = color
+        for (i in 0 until TRAIL) {
+            val dy = i * 0.7f * if (down) -1 else 1
+            line.alpha = (230 * (1f - i / TRAIL.toFloat()) * (if (i == 0) 1f else 0.5f)).toInt()
+            line.strokeWidth = if (i == 0) 1.4f else 1.1f
+            canvas.drawLine(5.5f, y + dy, 18.5f, y + dy, line)
+        }
+        canvas.restore()
+        postInvalidateOnAnimation()
+    }
+
+    private companion object {
+        const val SWEEP_S = 0.75f
+        const val TRAIL = 5
+    }
+}
+
+/** Shown on the lock screen while face unlock is looking; [IslandController.showUnlock] takes over on success. */
+class FaceScanCard(ctx: Context) : Card(ctx) {
+    override val compactSideDp get() = 52f
+    private val face = FaceScanView(ctx)
+    override val compactLeft: View = leading(face, 22, 22)
+    private val label = ctx.text(13f, Palette.SECONDARY, 600).apply { text = "Scanning" }
+    override val compactRight: View = trailing(label, -2, -2)
+    override val expanded: View by lazy { View(ctx) }
+
+    fun play() {
+        face.color = accent(Palette.BLUE)
+        face.restart()
+        label.alpha = 0f
+        label.animate().alpha(1f).setDuration(220).start()
+    }
+
+    override fun minimalIcon() = ctx.icon(R.drawable.ic_face_scan, accent(Palette.BLUE))
+}
+
+/**
+ * There is no public "face scan started" event, so this uses the moment it happens: the screen
+ * turns on while a secure lock screen is up. Unlocking (or the screen going off) ends it.
+ */
+class FaceScanSource(c: IslandController) :
+    ReceiverSource(c, Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT) {
+    private val km = c.ctx.getSystemService(KeyguardManager::class.java)
+
+    override fun handle(intent: Intent, initial: Boolean) {
+        when (intent.action) {
+            Intent.ACTION_SCREEN_ON -> if (km.isKeyguardLocked && km.isDeviceSecure) c.showFaceScan()
+            // With the unlock animation on, it replaces the scan itself (see showUnlock).
+            Intent.ACTION_USER_PRESENT -> if (!c.prefs.enabled(Feature.UNLOCK)) c.endFaceScan()
+            Intent.ACTION_SCREEN_OFF -> c.endFaceScan()
+        }
+    }
+
+    override fun onStopped() = c.endFaceScan()
 }
 
 class UnlockSource(c: IslandController) : ReceiverSource(c, Intent.ACTION_USER_PRESENT) {

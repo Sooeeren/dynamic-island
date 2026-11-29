@@ -2,6 +2,7 @@ package com.dynamicisland
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 
 /**
  * Every built-in live activity / alert. Keys starting with "f_" restart the event sources.
@@ -17,6 +18,7 @@ enum class Feature(
 ) {
     MUSIC("f_music", "Music", "Now playing, album art and controls", true, false, 0),
     CALLS("f_calls", "Calls", "Incoming and ongoing calls with answer / hang up", true, true, 0xFF30D158.toInt()),
+    MESSAGES("f_messages", "Unreplied messages", "Chats you haven't answered stay in the island until you reply or clear them", true, false, 0xFF0A84FF.toInt()),
     CHARGING("f_charging", "Charging", "Battery level while plugged in", true, true, 0xFF30D158.toInt()),
     BATTERY_ALERTS("f_battery_alerts", "Low battery & fully charged", "Alerts at 20%, 10%, 5% and 100%", true, true, 0),
     HOTSPOT("f_hotspot", "Hotspot", "While your mobile hotspot is on", true, true, 0xFF30D158.toInt()),
@@ -30,6 +32,8 @@ enum class Feature(
     ALARMS("f_alarms", "Alarms", "Ringing alarms with snooze / dismiss", true, true, 0xFFFF9F0A.toInt()),
     SMART_HOME("f_smart_home", "Smart home & doorbells", "Alerts from Google Home, SmartThings, Ring, Nest, Home Assistant …", true, true, 0xFF0A84FF.toInt()),
     UNLOCK("f_unlock", "Unlock animation", "A lock that opens when you unlock (fingerprint, face or PIN)", true, false, 0xFF30D158.toInt()),
+    /** On by default only where the phone has face unlock hardware, see [Prefs.enabled]. */
+    FACE_SCAN("f_face_scan", "Face scan animation", "A scanning face on the lock screen while face unlock looks for you", true, false, 0xFF0A84FF.toInt()),
     BLUETOOTH("f_bluetooth", "Bluetooth devices", "Any Bluetooth device connecting (needs the Bluetooth permission)", true, true, 0xFF0A84FF.toInt()),
     SHELF("f_shelf", "Shelf (drag & drop, clipboard)", "Drag text or links onto the island to keep them; paste your clipboard into it", true, false, 0xFF63E6E2.toInt()),
     RINGER("f_ringer", "Silent / vibrate", "When the ringer mode changes", true, false, 0),
@@ -37,7 +41,7 @@ enum class Feature(
     AIRPLANE("f_airplane", "Airplane mode", "When airplane mode is switched", true, false, 0xFFFF9F0A.toInt()),
     NOTIFICATIONS("f_notifications", "App notifications", "Peek new notifications and reply (per-app settings under Apps)", false, true, 0),
     VOLUME("f_volume", "Volume changes", "A volume bar when you press the volume keys", false, false, 0),
-    PRIVACY("f_privacy", "Camera & mic in use", "When an app uses the camera or microphone", false, false, 0),
+    PRIVACY("f_privacy", "Camera & mic in use", "A green (camera) or orange (mic) dot beside the island while an app uses them", true, false, 0),
 }
 
 /** What a gesture on the collapsed island does. */
@@ -146,7 +150,10 @@ class Prefs(context: Context) {
     private fun <E : Enum<E>> putEnum(key: String, v: E?) =
         sp.edit().apply { if (v == null) remove(key) else putString(key, v.name) }.apply()
 
-    fun enabled(f: Feature): Boolean = bool(f.key, f.default)
+    // Phones without face unlock would show the scan on every wake, so it starts off there.
+    private val hasFace = context.packageManager.hasSystemFeature(PackageManager.FEATURE_FACE)
+
+    fun enabled(f: Feature): Boolean = bool(f.key, if (f == Feature.FACE_SCAN) hasFace else f.default)
     fun set(f: Feature, on: Boolean) = putBool(f.key, on)
 
     // ---- behaviour --------------------------------------------------------------------------

@@ -435,6 +435,8 @@ class AlertCard(ctx: Context, private val data: AlertData, private val ctl: Isla
     fun beginReply() {
         if (data.reply == null) return
         replying = true
+        // Replying straight from the messages list can start before the card was ever shown.
+        if (expanded.parent == null) expanded.requestLayout()
         replyButton?.visibility = View.GONE
         replyRow.visibility = View.VISIBLE
         input.requestFocus()

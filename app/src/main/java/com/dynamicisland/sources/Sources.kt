@@ -1,9 +1,7 @@
 package com.dynamicisland.sources
 
 import android.app.Notification
-import android.app.RemoteInput
 import android.media.AudioRecordingConfiguration
-import android.os.Bundle
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -41,6 +39,7 @@ import com.dynamicisland.KEY_PRIVACY
 import com.dynamicisland.KEY_TORCH
 import com.dynamicisland.NotificationListener
 import com.dynamicisland.R
+import com.dynamicisland.replyFor
 import com.dynamicisland.ui.Palette
 import com.dynamicisland.ui.accentFrom
 import com.dynamicisland.ui.appIcon
@@ -451,6 +450,7 @@ class NotificationSource(private val c: IslandController) : Source() {
 
     private fun scan() {
         runCatching { IslandBus.listener?.activeNotifications }.getOrNull()?.forEach {
+            c.messages.onPosted(it)
             if (!handleCall(it) && !c.smart.onPosted(it)) handleLive(it)
         }
     }
@@ -458,6 +458,7 @@ class NotificationSource(private val c: IslandController) : Source() {
     override fun stop() {
         (callKeys + liveKeys).forEach(c::removeOngoing)
         c.smart.clear()
+        c.messages.clear()
         callKeys.clear()
         liveKeys.clear()
         incomingKeys.clear()
@@ -465,6 +466,7 @@ class NotificationSource(private val c: IslandController) : Source() {
 
     fun onPosted(sbn: StatusBarNotification) {
         if (!running) return
+        c.messages.onPosted(sbn) // independent of how the notification itself is shown
         if (handleCall(sbn)) return
         if (c.smart.onPosted(sbn)) return
         if (handleLive(sbn)) return
@@ -481,6 +483,7 @@ class NotificationSource(private val c: IslandController) : Source() {
         val live = liveKey(sbn)
         if (liveKeys.remove(live)) c.removeOngoing(live)
         c.smart.onRemoved(sbn)
+        c.messages.onRemoved(sbn)
     }
 
     private fun liveKey(sbn: StatusBarNotification) = "live:" + sbn.key
@@ -587,17 +590,9 @@ class NotificationSource(private val c: IslandController) : Source() {
             IconMode.NONE -> null
         }
         val autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0
-        // Messaging apps expose a reply action with a free-form RemoteInput; we fill it in ourselves.
-        val replyAction = if (!rule.reply) null else n.actions?.firstOrNull { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true }
-        val reply: ((String) -> Unit)? = replyAction?.let { act ->
-            { text: String ->
-                val inputs = act.remoteInputs
-                val results = Bundle().apply { inputs.forEach { putCharSequence(it.resultKey, text) } }
-                val fill = Intent()
-                RemoteInput.addResultsToIntent(inputs, fill, results)
-                runCatching { act.actionIntent.send(ctx, 0, fill) }
-                Unit
-            }
+        // Answering here also takes the chat off the unreplied list.
+        val reply: ((String) -> Unit)? = (if (rule.reply) replyFor(ctx, n) else null)?.let { send ->
+            { text: String -> send(text); c.messages.remove(sbn.key) }
         }
         c.alert(AlertData(icon, if (rule.icon == IconMode.SYMBOL) (color ?: Palette.BLUE) else null, title, text,
             if (rule.size == IslandSize.BIG) AlertStyle.BANNER else AlertStyle.WIDE,
