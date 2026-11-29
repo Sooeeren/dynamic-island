@@ -608,6 +608,8 @@ class MainActivity : Activity() {
         ui.add(who, ui.chipsRow("Size", BuddySize.entries.map { it.title }, prefs.buddySize.ordinal) {
             prefs.buddySize = BuddySize.entries[it]; show()
         })
+        ui.add(who, ui.chipsRow("Background", listOf("Bubble", "None"), if (prefs.buddyDisc) 0 else 1,
+            "A soft bubble in the buddy's colour behind it.") { prefs.buddyDisc = it == 0; show() })
         ui.add(who, ui.chipsRow("Sits", listOf("Left of the camera", "Right of the camera"), if (prefs.buddyRight) 1 else 0) {
             prefs.buddyRight = it == 1; show()
         })

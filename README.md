@@ -130,10 +130,10 @@ is in use, Bluetooth and headphone connections, silent / vibrate / airplane mode
 fully charged, and a volume bar.
 
 **Front camera buddy.** When an app turns on the front camera for a selfie or video call, a cute
-animal sits right beside the lens so you look into the camera (the back camera just gets the usual
-dot). Pick a puppy, kitten, fox, panda, unicorn, … "Surprise me" or your own emoji; choose how it
-moves (bounce, wiggle, peek-a-boo, heartbeat, spin, float), its size and side, and what sits on the
-other side of the camera: another buddy, text, an arrow, sparkles, eyes or hearts.
+animal in a soft bubble pops into the island so you look into the camera (the back camera just gets
+the usual dot). Pick a puppy, kitten, fox, panda, unicorn, … "Surprise me" or your own emoji;
+choose how it moves (bounce, wiggle, peek-a-boo, heartbeat, spin, float), its size and side, and
+what sits on the other side of the camera: sparkles, another buddy, text, an arrow, eyes or hearts.
 
 ## Customize everything
 

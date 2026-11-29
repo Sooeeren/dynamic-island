@@ -74,7 +74,8 @@ enum class BuddyExtra(val title: String) {
     SPARKLES("Sparkles"), EYES("Eyes"), HEARTS("Hearts"), NONE("Nothing"),
 }
 
-enum class BuddySize(val title: String, val dp: Int) { SMALL("Small", 18), NORMAL("Normal", 22), LARGE("Large", 26) }
+/** Diameter of the buddy (with its bubble) in dp. */
+enum class BuddySize(val title: String, val dp: Int) { SMALL("Small", 22), NORMAL("Normal", 26), LARGE("Large", 30) }
 
 /** How long the buddy stays each time the front camera turns on (0 = the whole time). */
 enum class BuddyTime(val title: String, val ms: Long) {
@@ -256,10 +257,10 @@ class Prefs(context: Context) {
         get() = enum("selfie_move", BuddyMove.BOUNCE)
         set(v) = putEnum("selfie_move", v)
     var buddyExtra: BuddyExtra
-        get() = enum("selfie_extra", BuddyExtra.TEXT)
+        get() = enum("selfie_extra", BuddyExtra.SPARKLES)
         set(v) = putEnum("selfie_extra", v)
     var buddyText: String
-        get() = sp.getString("selfie_text", null)?.takeIf { it.isNotBlank() } ?: "Look here!"
+        get() = sp.getString("selfie_text", null)?.takeIf { it.isNotBlank() } ?: "Look here"
         set(v) = sp.edit().putString("selfie_text", v.trim()).apply()
     /** true = the buddy sits right of the camera and the extra on the left. */
     var buddyRight: Boolean
@@ -268,6 +269,10 @@ class Prefs(context: Context) {
     var buddySize: BuddySize
         get() = enum("selfie_size", BuddySize.NORMAL)
         set(v) = putEnum("selfie_size", v)
+    /** A soft tinted bubble behind the buddy. */
+    var buddyDisc: Boolean
+        get() = bool("selfie_disc", true)
+        set(v) = putBool("selfie_disc", v)
     var buddyTime: BuddyTime
         get() = enum("selfie_time", BuddyTime.ALWAYS)
         set(v) = putEnum("selfie_time", v)
