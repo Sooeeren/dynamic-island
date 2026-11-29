@@ -484,6 +484,7 @@ class MainActivity : Activity() {
         Feature.NOTIFICATIONS -> R.drawable.ic_bell
         Feature.VOLUME -> R.drawable.ic_volume
         Feature.PRIVACY -> R.drawable.ic_camera
+        Feature.SELFIE -> R.drawable.ic_paw
         Feature.DELIVERY -> R.drawable.ic_delivery
         Feature.TRAVEL -> R.drawable.ic_airplane
         Feature.SPORTS -> R.drawable.ic_trophy
@@ -512,7 +513,7 @@ class MainActivity : Activity() {
     private fun hasColor(f: Feature) = f !in setOf(Feature.NOTIFICATIONS, Feature.CALLS, Feature.PRIVACY)
     private fun isOngoing(f: Feature) = f in setOf(Feature.MUSIC, Feature.CALLS, Feature.CHARGING, Feature.HOTSPOT, Feature.FLASHLIGHT,
         Feature.LIVE, Feature.DELIVERY, Feature.TRAVEL, Feature.SPORTS, Feature.WORKOUT, Feature.RECORDING, Feature.ALARMS,
-        Feature.MESSAGES)
+        Feature.MESSAGES, Feature.SELFIE)
 
     private fun activities(c: LinearLayout) {
         header(c, "Live activities", "Choose what appears in the island and how each one looks.")
@@ -587,7 +588,67 @@ class MainActivity : Activity() {
                 }
             })
         }
-        testFor(f)?.let { test -> c.addView(ui.button("Test it") { test() }, ui.lp(top = 20)) }
+        if (f == Feature.SELFIE) buddySettings(c)
+        // Looked up again on tap: the service may have made a new controller since the page was built.
+        if (testFor(f) != null) c.addView(ui.button("Test it") { testFor(f)?.invoke() }, ui.lp(top = 20))
+    }
+
+    /** Who sits by the front camera and how. Every change shows the buddy in the island right away. */
+    private fun buddySettings(c: LinearLayout) {
+        fun show() { controller?.preview(Preview.SELFIE) }
+        val who = ui.section(c, "Buddy")
+        ui.add(who, ui.chipsRow("Who", Buddy.entries.map { if (it.emoji.isEmpty()) it.title else "${it.emoji}  ${it.title}" },
+            prefs.buddy.ordinal, "Surprise me switches animal every few seconds.") { prefs.buddy = Buddy.entries[it]; show() })
+        ui.add(who, textRow("Your own buddy", "Any emoji or a short word, used with \"Your own\"", prefs.buddyCustom, 12) {
+            prefs.buddyCustom = it; show()
+        })
+        ui.add(who, ui.chipsRow("Move", BuddyMove.entries.map { it.title }, prefs.buddyMove.ordinal) {
+            prefs.buddyMove = BuddyMove.entries[it]; show()
+        })
+        ui.add(who, ui.chipsRow("Size", BuddySize.entries.map { it.title }, prefs.buddySize.ordinal) {
+            prefs.buddySize = BuddySize.entries[it]; show()
+        })
+        ui.add(who, ui.chipsRow("Sits", listOf("Left of the camera", "Right of the camera"), if (prefs.buddyRight) 1 else 0) {
+            prefs.buddyRight = it == 1; show()
+        })
+
+        val other = ui.section(c, "Other side of the camera")
+        ui.add(other, ui.chipsRow("Shows", BuddyExtra.entries.map { it.title }, prefs.buddyExtra.ordinal) {
+            prefs.buddyExtra = BuddyExtra.entries[it]; show()
+        })
+        ui.add(other, textRow("Text", "Used with \"Text\" and on the big card", prefs.buddyText, 24) {
+            prefs.buddyText = it; show()
+        })
+
+        val time = ui.section(c, "When")
+        ui.add(time, ui.chipsRow("Stays", BuddyTime.entries.map { it.title }, prefs.buddyTime.ordinal,
+            "Each time the front camera turns on. Tap the big card to hide it sooner.") { prefs.buddyTime = BuddyTime.entries[it] })
+        ui.add(time, ui.switchRow("Also in fullscreen apps", "Most camera apps hide the status bar; show the buddy anyway",
+            prefs.buddyFullscreen) { prefs.buddyFullscreen = it })
+        c.addView(ui.hint("Only the front camera brings the buddy. The back camera keeps the normal green dot, and face " +
+            "unlock on the lock screen is ignored. The colour above tints the text, arrow and sparkles."),
+            ui.lp(top = 8, start = 6, end = 6))
+    }
+
+    /** A titled one-line text field inside a settings card. */
+    private fun textRow(title: String, subtitle: String, value: String, max: Int, onText: (String) -> Unit) = ui.column().apply {
+        setPadding(dpi(18), dpi(13), dpi(18), dpi(13))
+        addView(text(16f, Palette.WHITE, 500).apply { text = title })
+        addView(text(13f, Palette.SECONDARY, lines = 2).apply { text = subtitle }, ui.lp(top = 2))
+        addView(EditText(this@MainActivity).apply {
+            setText(value)
+            setTextColor(Palette.WHITE)
+            textSize = 16f
+            isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+            background = rounded(0x22FFFFFF, dp(12))
+            setPadding(dpi(14), dpi(10), dpi(14), dpi(10))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { if (!s.isNullOrBlank()) onText(s.toString()) }
+            })
+        }, ui.lp(top = 10))
     }
 
     /** Settings for one notification type; anything left on "Like group" follows its activity page. */
@@ -663,6 +724,7 @@ class MainActivity : Activity() {
                     AlertStyle.BANNER, 3000, group = "audio"), Feature.BLUETOOTH)
             } }
             Feature.PRIVACY -> { { ctl.preview(Preview.PRIVACY) } }
+            Feature.SELFIE -> { { ctl.preview(Preview.SELFIE) } }
             Feature.VOLUME -> null
         }
     }

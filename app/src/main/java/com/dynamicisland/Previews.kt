@@ -19,7 +19,7 @@ enum class Preview(val title: String) {
     SHORTCUTS("Shortcuts"), SILENT("Silent"), FLASHLIGHT("Flashlight"),
     DELIVERY("Delivery"), RIDE("Ride"), FLIGHT("Flight"), SPORTS("Sports"), WORKOUT("Workout"), RECORDING("Recording"),
     ALARM("Alarm"), DOORBELL("Doorbell"), EV("EV charging"), PRINT("3D print"), UNLOCK("Unlock"), FACE_SCAN("Face scan"),
-    MESSAGES("Unreplied messages"), PRIVACY("Camera & mic"), SHELF("Shelf"),
+    MESSAGES("Unreplied messages"), PRIVACY("Camera & mic"), SELFIE("Front camera buddy"), SHELF("Shelf"),
     BUSY("Everything at once"),
 }
 
@@ -136,6 +136,12 @@ internal object Previews {
                     c.handler.postDelayed({ c.messages.remove(id) }, 20_000)
                 }
             }
+            Preview.SELFIE -> {
+                // Settings call this on every change, so it stays up while you tweak it.
+                if (!c.has(PREVIEW_SELFIE)) c.setOngoing(IslandActivity.Selfie(key = PREVIEW_SELFIE))
+                c.handler.removeCallbacksAndMessages(SELFIE_TOKEN)
+                c.handler.postAtTime({ c.removeOngoing(PREVIEW_SELFIE) }, SELFIE_TOKEN, SystemClock.uptimeMillis() + 9000)
+            }
             Preview.SHELF -> c.shelf.addClip(android.content.ClipData.newPlainText("Shelf", "https://example.com/an-interesting-article"))
             Preview.CONTROLS -> c.openControls()
             Preview.SHORTCUTS -> c.openShortcuts()
@@ -214,6 +220,9 @@ internal object Previews {
         c.render()
         removeLater(c, key, ms)
     }
+
+    private const val PREVIEW_SELFIE = "preview_selfie"
+    private val SELFIE_TOKEN = Any()
 
     private fun removeLater(c: IslandController, key: String, ms: Long) = c.handler.postDelayed({ c.removeOngoing(key) }, ms)
 

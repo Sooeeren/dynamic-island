@@ -8,7 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.app.KeyguardManager
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.os.PowerManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -36,6 +39,7 @@ import com.dynamicisland.KEY_CHARGING
 import com.dynamicisland.KEY_HOTSPOT
 import com.dynamicisland.KEY_MUSIC
 import com.dynamicisland.KEY_PRIVACY
+import com.dynamicisland.KEY_SELFIE
 import com.dynamicisland.KEY_TORCH
 import com.dynamicisland.NotificationListener
 import com.dynamicisland.R
@@ -655,11 +659,28 @@ class VolumeSource(c: IslandController) : ReceiverSource(c, ACTION_VOLUME) {
 
 // ---- Camera & microphone in use -------------------------------------------------------------
 
+/** Camera / mic dot, and the front camera buddy (the back camera only gets the dot). */
 class PrivacySource(private val c: IslandController) : Source() {
     private val cm = c.ctx.getSystemService(CameraManager::class.java)
     private val am = c.ctx.getSystemService(AudioManager::class.java)
+    private val km = c.ctx.getSystemService(KeyguardManager::class.java)
+    private val pm = c.ctx.getSystemService(PowerManager::class.java)
     private val camerasInUse = mutableSetOf<String>()
     private var micInUse = false
+    private val facing = HashMap<String, Int?>()
+    private var frontOn = false
+    /** The buddy was hidden (tap or time limit) for the current front camera session. */
+    private var buddyHidden = false
+    private val timeUp = Runnable { hideBuddy() }
+
+    private fun isFront(id: String) = facing.getOrPut(id) {
+        runCatching { cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) }.getOrNull()
+    } == CameraCharacteristics.LENS_FACING_FRONT
+
+    fun hideBuddy() {
+        buddyHidden = true
+        publish()
+    }
 
     private val cameraCallback = object : CameraManager.AvailabilityCallback() {
         override fun onCameraAvailable(cameraId: String) { camerasInUse.remove(cameraId); publish() }
@@ -673,24 +694,47 @@ class PrivacySource(private val c: IslandController) : Source() {
         }
     }
 
-    private fun publish() {
+    fun publish() {
+        if (!running) return
+        val prefs = c.prefs
         val cam = camerasInUse.isNotEmpty()
-        if (cam || micInUse) c.setOngoing(IslandActivity.Privacy(cam, micInUse)) else c.removeOngoing(KEY_PRIVACY)
+        if (prefs.enabled(Feature.PRIVACY) && (cam || micInUse)) c.setOngoing(IslandActivity.Privacy(cam, micInUse))
+        else c.removeOngoing(KEY_PRIVACY)
+
+        val front = camerasInUse.any(::isFront)
+        if (front != frontOn) {
+            frontOn = front
+            buddyHidden = false
+            c.handler.removeCallbacks(timeUp)
+            val ms = prefs.buddyTime.ms
+            if (front && ms > 0) c.handler.postDelayed(timeUp, ms)
+        }
+        // Face unlock opens the front camera on the lock screen; that is not a selfie.
+        val show = front && !buddyHidden && prefs.enabled(Feature.SELFIE) && pm.isInteractive && !km.isKeyguardLocked
+        if (!show) c.removeOngoing(KEY_SELFIE)
+        else if (!c.has(KEY_SELFIE)) {
+            c.setOngoing(IslandActivity.Selfie())
+            c.peek(KEY_SELFIE, 2500, Feature.SELFIE)
+        }
     }
 
     override fun start(): Boolean {
         cm.registerAvailabilityCallback(cameraCallback, c.handler)
         am.registerAudioRecordingCallback(micCallback, c.handler)
         micInUse = am.activeRecordingConfigurations.isNotEmpty()
-        publish()
+        // Not yet marked running while start() runs; the controller publishes right after.
         return true
     }
 
     override fun stop() {
         cm.unregisterAvailabilityCallback(cameraCallback)
         am.unregisterAudioRecordingCallback(micCallback)
+        c.handler.removeCallbacks(timeUp)
         camerasInUse.clear()
         micInUse = false
+        frontOn = false
+        buddyHidden = false
         c.removeOngoing(KEY_PRIVACY)
+        c.removeOngoing(KEY_SELFIE)
     }
 }

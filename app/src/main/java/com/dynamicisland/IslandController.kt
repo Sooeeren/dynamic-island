@@ -187,6 +187,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private val torch = TorchSource(this)
     val media = MediaSource(this)
     val notifications = NotificationSource(this)
+    private val privacy = PrivacySource(this)
     private val sources: List<Pair<Source, () -> Boolean>> = listOf(
         battery to { prefs.enabled(Feature.CHARGING) || prefs.enabled(Feature.BATTERY_ALERTS) },
         HotspotSource(this) to { prefs.enabled(Feature.HOTSPOT) },
@@ -197,7 +198,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         AirplaneSource(this) to { prefs.enabled(Feature.AIRPLANE) },
         AudioDeviceSource(this) to { prefs.enabled(Feature.AUDIO_DEVICES) },
         VolumeSource(this) to { prefs.enabled(Feature.VOLUME) },
-        PrivacySource(this) to { prefs.enabled(Feature.PRIVACY) },
+        privacy to { prefs.enabled(Feature.PRIVACY) || prefs.enabled(Feature.SELFIE) },
         UnlockSource(this) to { prefs.enabled(Feature.UNLOCK) },
         FaceScanSource(this) to { prefs.enabled(Feature.FACE_SCAN) },
         BluetoothSource(this) to { prefs.enabled(Feature.BLUETOOTH) },
@@ -205,6 +206,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
 
     private fun syncSources() {
         for ((src, enabled) in sources) src.ensure(enabled())
+        privacy.publish() // one source serves two switches
         if (!prefs.enabled(Feature.CHARGING)) removeOngoing(KEY_CHARGING)
         if (!prefs.enabled(Feature.CALLS)) ongoing.keys.filter { it.startsWith("call:") }.forEach(::removeOngoing)
         if (!prefs.enabled(Feature.LIVE)) ongoing.keys.filter { it.startsWith("live:") }.forEach(::removeOngoing)
@@ -221,6 +223,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             key.startsWith(Prefs.FEATURE_PREFIX) -> syncSources()
             key in Prefs.LOOK_KEYS -> applyLook()
             key.startsWith("act.") || key.startsWith("app.") || key.startsWith("kind.") -> { rebindAll(); media.refresh(); notifications.rescan() }
+            key.startsWith("selfie_") -> { privacy.publish(); rebindAll() }
             key.startsWith("g_") || key == "split" || key == "haptics" || key == Prefs.KEY_SHOW_IDLE ||
                 key == Prefs.KEY_HIDE_FULLSCREEN || key == "alert_duration" -> { view.haptics = prefs.haptics; render() }
             key == Prefs.KEY_SHORTCUTS || key == "entrance" -> Unit
@@ -328,6 +331,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         is IslandActivity.Flashlight -> Feature.FLASHLIGHT
         is IslandActivity.Progress, is IslandActivity.Timer, is IslandActivity.Navigation -> Feature.LIVE
         is IslandActivity.Privacy -> Feature.PRIVACY
+        is IslandActivity.Selfie -> Feature.SELFIE
         is IslandActivity.Live -> a.kind.feature
         is IslandActivity.Shelf -> Feature.SHELF
         is IslandActivity.Messages -> Feature.MESSAGES
@@ -699,6 +703,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         is IslandActivity.Timer -> TimerCard(ctx)
         is IslandActivity.Navigation -> NavigationCard(ctx)
         is IslandActivity.Privacy -> PrivacyCard(ctx)
+        is IslandActivity.Selfie -> SelfieCard(ctx, this)
         is IslandActivity.Live -> LiveCard(ctx)
         is IslandActivity.Shelf -> ShelfCard(ctx, this)
         is IslandActivity.Messages -> MessagesCard(ctx, this)
@@ -718,7 +723,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             dragging -> compactSpec(dropCard, global)
             pnl != null -> expandedSpec(pnl, global)
             demo == Demo.IDLE -> idleSpec()
-            fullscreen && prefs.hideFullscreen && cur == null && demo == null -> hiddenSpec()
+            fullscreen && prefs.hideFullscreen && cur == null && demo == null -> fullscreenBuddy() ?: hiddenSpec()
             cur is Alert.Message -> {
                 val anim = cur.data.anim ?: global
                 if (cur.data.style == AlertStyle.WIDE) compactSpec(cur.card, anim) else expandedSpec(cur.card, anim)
@@ -738,6 +743,15 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         view.privacyDot = privacyDot(spec)
         view.present(spec)
     }
+
+    /** Camera apps usually run fullscreen, which would hide the buddy exactly when it is needed. */
+    private fun fullscreenBuddy(): Spec? {
+        if (!prefs.buddyFullscreen) return null
+        val s = ongoing.values.firstOrNull { it is IslandActivity.Selfie } ?: return null
+        return compactSpec(cards.getValue(s.key), animFor(s))
+    }
+
+    fun hideBuddy() = privacy.hideBuddy()
 
     /** The camera / mic dot, unless the island already shows that activity itself. */
     private fun privacyDot(spec: Spec): Int {

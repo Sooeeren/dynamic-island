@@ -42,6 +42,7 @@ These decide most design questions:
 | `ui/Cards.kt`, `ui/MoreCards.kt` | One `Card` per activity: compact views left/right of the camera and an expanded body (music, charging, call, alert, quick controls, shortcuts, progress, timer, navigation, …) |
 | `Live.kt` | Smart notifications: `LiveKind`, `LiveClassifier` (package list + keywords + category), metric extraction, `SmartNotifications`, `LiveCard` |
 | `Extras.kt` | Shelf (drag & drop, clipboard), unlock and face scan animations, Bluetooth, real audio waveform (`Waveform`) |
+| `Selfie.kt` | Front camera buddy: `SelfieCard` and `BuddyView` (animated emoji, text, arrow, sparkles, hearts drawn from the clock). `PrivacySource` decides front vs back camera |
 | `Messages.kt` | Unreplied messages: `UnrepliedMessages` keeps unanswered chats as one activity, `MessagesCard`, shared `replyFor` |
 | `sources/Sources.kt` | Event sources: battery, hotspot, torch, ringer, airplane, audio devices, media sessions, calls / live notifications / replies, volume, camera & mic |
 | `sources/DeviceControls.kt` | Brightness, volume, flashlight strength, ringer, global actions for quick controls |
@@ -109,3 +110,5 @@ Add a line when you work on this project (name, what you did, date).
   island (2026-11-29).
 - **Claude** (Anthropic): entrance animations for new activities (none by default, 8 styles) replacing
   the fly-in switch (2026-11-29).
+- **Claude** (Anthropic): front camera buddy (a customizable animal beside the lens while the front
+  camera is on), and "Test it" buttons that no longer use a stale controller (2026-11-29).

@@ -42,6 +42,43 @@ enum class Feature(
     NOTIFICATIONS("f_notifications", "App notifications", "Peek new notifications and reply (per-app settings under Apps)", false, true, 0),
     VOLUME("f_volume", "Volume changes", "A volume bar when you press the volume keys", false, false, 0),
     PRIVACY("f_privacy", "Camera & mic in use", "A green (camera) or orange (mic) dot beside the island while an app uses them", true, false, 0),
+    SELFIE("f_selfie", "Front camera buddy", "A cute animal beside the lens while the front camera is on, so you look into the camera", true, false, 0xFFFF375F.toInt()),
+}
+
+// ---- front camera buddy ---------------------------------------------------------------------
+
+/** Who sits next to the front camera. [emoji] is empty for the two special choices. */
+enum class Buddy(val title: String, val emoji: String) {
+    PUPPY("Puppy", "🐶"), KITTEN("Kitten", "🐱"), BUNNY("Bunny", "🐰"), FOX("Fox", "🦊"),
+    PANDA("Panda", "🐼"), KOALA("Koala", "🐨"), BEAR("Bear", "🐻"), HAMSTER("Hamster", "🐹"),
+    FROG("Frog", "🐸"), MONKEY("Monkey", "🐵"), PENGUIN("Penguin", "🐧"), CHICK("Chick", "🐥"),
+    UNICORN("Unicorn", "🦄"), OCTOPUS("Octopus", "🐙"), DINO("Dino", "🦖"),
+    /** A different animal every few seconds. */
+    MIX("Surprise me", ""),
+    /** Whatever the user typed (an emoji, a word …). */
+    CUSTOM("Your own", "");
+
+    companion object {
+        val animals get() = entries.filter { it.emoji.isNotEmpty() }
+    }
+}
+
+enum class BuddyMove(val title: String) {
+    BOUNCE("Bounce"), WIGGLE("Wiggle"), PEEK("Peek-a-boo"), PULSE("Heartbeat"),
+    SPIN("Spin"), FLOAT("Float"), STILL("Still"),
+}
+
+/** What the other side of the camera shows. */
+enum class BuddyExtra(val title: String) {
+    TWIN("Another buddy"), SAME("Same buddy"), TEXT("Text"), ARROW("Arrow"),
+    SPARKLES("Sparkles"), EYES("Eyes"), HEARTS("Hearts"), NONE("Nothing"),
+}
+
+enum class BuddySize(val title: String, val dp: Int) { SMALL("Small", 18), NORMAL("Normal", 22), LARGE("Large", 26) }
+
+/** How long the buddy stays each time the front camera turns on (0 = the whole time). */
+enum class BuddyTime(val title: String, val ms: Long) {
+    ALWAYS("While it's on", 0), S10("10 s", 10_000), S30("30 s", 30_000), M1("1 min", 60_000),
 }
 
 /** What a gesture on the collapsed island does. */
@@ -205,6 +242,39 @@ class Prefs(context: Context) {
     var alertDuration: DurationPref
         get() = enum("alert_duration", DurationPref.NORMAL)
         set(v) = putEnum("alert_duration", v)
+
+    // ---- front camera buddy ------------------------------------------------------------------
+
+    var buddy: Buddy
+        get() = enum("selfie_buddy", Buddy.PUPPY)
+        set(v) = putEnum("selfie_buddy", v)
+    /** Used when [buddy] is CUSTOM. */
+    var buddyCustom: String
+        get() = sp.getString("selfie_custom", null)?.takeIf { it.isNotBlank() } ?: "🧸"
+        set(v) = sp.edit().putString("selfie_custom", v.trim()).apply()
+    var buddyMove: BuddyMove
+        get() = enum("selfie_move", BuddyMove.BOUNCE)
+        set(v) = putEnum("selfie_move", v)
+    var buddyExtra: BuddyExtra
+        get() = enum("selfie_extra", BuddyExtra.TEXT)
+        set(v) = putEnum("selfie_extra", v)
+    var buddyText: String
+        get() = sp.getString("selfie_text", null)?.takeIf { it.isNotBlank() } ?: "Look here!"
+        set(v) = sp.edit().putString("selfie_text", v.trim()).apply()
+    /** true = the buddy sits right of the camera and the extra on the left. */
+    var buddyRight: Boolean
+        get() = bool("selfie_right", false)
+        set(v) = putBool("selfie_right", v)
+    var buddySize: BuddySize
+        get() = enum("selfie_size", BuddySize.NORMAL)
+        set(v) = putEnum("selfie_size", v)
+    var buddyTime: BuddyTime
+        get() = enum("selfie_time", BuddyTime.ALWAYS)
+        set(v) = putEnum("selfie_time", v)
+    /** Also show it in fullscreen apps: most camera apps hide the status bar. */
+    var buddyFullscreen: Boolean
+        get() = bool("selfie_fullscreen", true)
+        set(v) = putBool("selfie_fullscreen", v)
 
     // ---- size & position (dp / percent) -----------------------------------------------------
 

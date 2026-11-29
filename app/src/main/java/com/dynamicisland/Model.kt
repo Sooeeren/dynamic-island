@@ -116,6 +116,11 @@ sealed class IslandActivity {
         override val priority get() = 30
     }
 
+    /** The front camera is on: a buddy beside the lens. Above music so it gets the island. */
+    data class Selfie(override val key: String = KEY_SELFIE) : IslandActivity() {
+        override val priority get() = 90
+    }
+
     /**
      * A recognised live notification: delivery / ride ETA, flight, transit, sports score, workout,
      * recording, meeting, build / render / 3D print / EV charging progress, alarm, Android 16 Live Update …
@@ -169,6 +174,8 @@ const val KEY_SHELF = "shelf"
 const val KEY_MESSAGES = "messages"
 
 const val KEY_PRIVACY = "privacy"
+
+const val KEY_SELFIE = "selfie"
 
 enum class AlertStyle {
     /** The pill just grows sideways: icon left of the camera, a short label on the right. */

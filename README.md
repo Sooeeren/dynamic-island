@@ -129,6 +129,12 @@ lock that opens into a check mark), unreplied messages that stay in the island u
 is in use, Bluetooth and headphone connections, silent / vibrate / airplane mode, low battery and
 fully charged, and a volume bar.
 
+**Front camera buddy.** When an app turns on the front camera for a selfie or video call, a cute
+animal sits right beside the lens so you look into the camera (the back camera just gets the usual
+dot). Pick a puppy, kitten, fox, panda, unicorn, … "Surprise me" or your own emoji; choose how it
+moves (bounce, wiggle, peek-a-boo, heartbeat, spin, float), its size and side, and what sits on the
+other side of the camera: another buddy, text, an arrow, sparkles, eyes or hearts.
+
 ## Customize everything
 
 <p align="center"><img src="docs/screenshots/settings.png" alt="Settings: home, look & animation, and a notification type"></p>
