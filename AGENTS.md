@@ -23,7 +23,8 @@ These decide most design questions:
    sideways jump; see *Windows* below).
 2. **Out of the way.** Only the island's own area may take touches, so pulling down the shade and
    tapping the status bar keep working. By default the island only appears during events.
-3. **Private.** No `INTERNET` permission, no analytics, no accounts. Optional permissions
+3. **Private.** No analytics, no accounts. `INTERNET` is used only by `Updater` (GitHub releases);
+   nothing else may go online. Optional permissions
    (Bluetooth, microphone for the waveform) are asked for only when the user turns the feature on.
 4. **Everything customizable**, with sensible defaults: each setting exists globally, per activity
    (`Feature`), per notification type (`LiveKind`) and per app, and narrower settings win.
@@ -44,6 +45,7 @@ These decide most design questions:
 | `Messages.kt` | Unreplied messages: `UnrepliedMessages` keeps unanswered chats as one activity, `MessagesCard`, shared `replyFor` |
 | `sources/Sources.kt` | Event sources: battery, hotspot, torch, ringer, airplane, audio devices, media sessions, calls / live notifications / replies, volume, camera & mic |
 | `sources/DeviceControls.kt` | Brightness, volume, flashlight strength, ringer, global actions for quick controls |
+| `Updater.kt` | Updates from GitHub releases: check (by hand or a daily `JobScheduler` job that announces in the island), download, install with `PackageInstaller`. Keeps its state in its own `updates` prefs file |
 | `Prefs.kt` | All settings: `Feature`, gestures, styles, effects, sizes, per-activity (`ActRule`), per-type (`KindRule`) and per-app (`AppRule`) rules |
 | `Model.kt` | `IslandActivity` (ongoing things), `AlertData`, `AlertLevel` |
 | `Previews.kt` | Fake activities for the **Try it** page and every **Test it** button |
@@ -81,7 +83,8 @@ island jump sideways.
 - **Keep it dependency-free** and keep code comments short and about *why*.
 - **Releases**: bump `versionName`/`versionCode` in `app/build.gradle.kts`, build `assembleRelease`,
   tag `vX.Y.Z` and attach the APK as `DynamicIsland-X.Y.Z.apk`. README screenshots live in
-  `docs/screenshots/`.
+  `docs/screenshots/`. The in-app updater picks the first `.apk` asset of the latest release, and
+  Android only installs it over an existing copy if it is signed with the same key.
 
 ## Commits
 
@@ -102,3 +105,5 @@ Add a line when you work on this project (name, what you did, date).
   type / app settings (2026-11-28).
 - **Claude** (Anthropic): face scan animation on the lock screen, unreplied messages in the island
   with reply from the list, camera / mic dot beside the island (2026-11-29).
+- **Claude** (Anthropic): in-app updates from GitHub releases with a daily check announced in the
+  island (2026-11-29).

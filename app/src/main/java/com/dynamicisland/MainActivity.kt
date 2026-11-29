@@ -54,6 +54,7 @@ class MainActivity : Activity() {
         data object Gestures : Page
         data object Shortcuts : Page
         data object Try : Page
+        data object Updates : Page
     }
 
     private lateinit var prefs: Prefs
@@ -83,6 +84,7 @@ class MainActivity : Activity() {
         stack += Page.Home
         render(animate = false)
         handleIntent(intent)
+        Updater.schedule(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -93,12 +95,23 @@ class MainActivity : Activity() {
     private fun handleIntent(i: Intent?) {
         when (i?.getStringExtra(EXTRA_PAGE)) {
             PAGE_SHORTCUTS -> open(Page.Shortcuts)
+            PAGE_UPDATES -> open(Page.Updates)
         }
     }
 
     override fun onResume() {
         super.onResume()
+        Updater.addListener(onUpdateState)
         render(animate = false) // permission states may have changed
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Updater.removeListener(onUpdateState)
+    }
+
+    private val onUpdateState: () -> Unit = {
+        if (stack.last() == Page.Updates || stack.last() == Page.Home) render(animate = false)
     }
 
     override fun onStop() {
@@ -183,6 +196,7 @@ class MainActivity : Activity() {
             Page.Gestures -> gestures(c)
             Page.Shortcuts -> shortcuts(c)
             Page.Try -> tryIt(c)
+            Page.Updates -> updates(c)
         }
     }
 
@@ -207,6 +221,10 @@ class MainActivity : Activity() {
             ui.add(status, ui.navRow("Island is running", "Tap to check permissions",
                 ui.iconTile(R.drawable.ic_bolt, Palette.GREEN)) { open(Page.Setup) })
         }
+        updateAvailable()?.let { r ->
+            ui.add(status, ui.navRow("Update available", "Version ${r.version} is ready to install",
+                ui.iconTile(R.drawable.ic_download, Palette.BLUE)) { open(Page.Updates) })
+        }
 
         val main = ui.section(c, "Customize")
         ui.add(main, ui.navRow("Size & position", "Move and resize the island to fit your camera",
@@ -225,6 +243,8 @@ class MainActivity : Activity() {
         val more = ui.section(c, null)
         ui.add(more, ui.navRow("Try it", "Preview every activity in the island", ui.iconTile(R.drawable.ic_play, 0xFFFF375F.toInt())) { open(Page.Try) })
         ui.add(more, ui.navRow("Setup & permissions", null, ui.iconTile(R.drawable.ic_settings, 0xFF636366.toInt())) { open(Page.Setup) })
+        ui.add(more, ui.navRow("Updates", null, ui.iconTile(R.drawable.ic_download, Palette.BLUE),
+            value = if (updateAvailable() != null) "New version" else Updater.current(this)) { open(Page.Updates) })
     }
 
     /** A little mock of the island with a second-activity bubble. */
@@ -258,7 +278,7 @@ class MainActivity : Activity() {
     // ---- setup ------------------------------------------------------------------------------
 
     private fun setup(c: LinearLayout) {
-        header(c, "Setup", "The island needs these to work. Nothing leaves your phone.")
+        header(c, "Setup", "The island needs these to work. None of your data leaves your phone.")
         val s = ui.section(c, "Permissions")
         fun state(on: Boolean) = if (on) "On" else "Turn on"
         ui.add(s, ui.navRow("Accessibility service", "Lets the island draw over the status bar. It does not read your screen.",
@@ -287,6 +307,85 @@ class MainActivity : Activity() {
         c.addView(ui.hint("Toggle greyed out? Android blocks these settings for apps installed from an APK. " +
             "Open App info, tap ⋮ in the top corner, choose \"Allow restricted settings\", then try again."), ui.lp(top = 14, start = 6, end = 6))
         c.addView(LinearLayout(this).apply { addView(ui.smallButton("Open App info") { openAppInfo() }) }, ui.lp(top = 12))
+    }
+
+    // ---- updates ----------------------------------------------------------------------------
+
+    private fun updateAvailable(): Updater.Release? = when (val s = Updater.state) {
+        is Updater.State.Available -> s.r
+        is Updater.State.Downloading -> s.r
+        is Updater.State.Installing -> s.r
+        is Updater.State.UpToDate -> null
+        else -> Updater.known(this)
+    }
+
+    private fun updates(c: LinearLayout) {
+        val cur = Updater.current(this)
+        header(c, "Updates", "You have version $cur.")
+        val s = ui.section(c, null)
+        val state = Updater.state
+        val release = updateAvailable()
+        val (title, sub) = when {
+            state is Updater.State.Checking -> "Checking…" to "Asking GitHub for the latest version"
+            state is Updater.State.Downloading -> "Downloading ${state.r.version}…" to "${state.percent}%"
+            state is Updater.State.Installing -> "Installing ${state.r.version}" to "Confirm in the window Android shows. The island restarts by itself."
+            state is Updater.State.Failed -> (if (state.r == null) "Couldn't check for updates" else "Update didn't work") to state.message
+            release != null -> "Version ${release.version} is available" to "Download it and install it over this version. Your settings stay."
+            state is Updater.State.UpToDate -> "You're up to date" to lastChecked()
+            else -> "Check for a new version" to lastChecked()
+        }
+        val color = when {
+            state is Updater.State.Failed -> Palette.ORANGE
+            release != null -> Palette.BLUE
+            else -> Palette.GREEN
+        }
+        ui.add(s, ui.row().apply {
+            setPadding(dpi(16), dpi(14), dpi(14), dpi(14))
+            addView(ui.iconTile(R.drawable.ic_download, color), ui.lp(dpi(30), dpi(30), end = 14))
+            addView(ui.column().apply {
+                addView(text(16f, Palette.WHITE, 500).apply { text = title })
+                addView(text(13f, Palette.SECONDARY, lines = 4).apply { text = sub }, ui.lp(top = 2))
+            }, ui.lp(w = 0, weight = 1f))
+        })
+        val busy = state is Updater.State.Checking || state is Updater.State.Downloading || state is Updater.State.Installing
+        if (!busy) {
+            if (release != null) {
+                c.addView(ui.button("Download and install") { installUpdate(release) }, ui.lp(top = 16))
+            } else {
+                c.addView(ui.button("Check now") { Updater.check(this) }, ui.lp(top = 16))
+            }
+        }
+        if (release != null && release.notes.isNotBlank()) {
+            val n = ui.section(c, "What's new in ${release.version}")
+            ui.add(n, text(14f, 0xDDFFFFFF.toInt(), lines = 40).apply {
+                text = release.notes; setPadding(dpi(18), dpi(14), dpi(16), dpi(14)); setLineSpacing(0f, 1.15f)
+            })
+        }
+        val a = ui.section(c, "Automatic")
+        ui.add(a, ui.switchRow("Check once a day", "Asks GitHub if there's a new version and tells you in the island. Nothing about you is sent.",
+            Updater.autoCheck(this)) { Updater.setAutoCheck(this, it) })
+        c.addView(ui.hint("Updates come from the releases of github.com/Sooeeren/dynamic-island. Android installs one only if it's " +
+            "signed with the same key as this app, so nobody else can replace it."), ui.lp(top = 14, start = 6, end = 6))
+        c.addView(LinearLayout(this).apply {
+            addView(ui.smallButton("Open releases page") { tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(Updater.RELEASES))) })
+        }, ui.lp(top = 12))
+    }
+
+    private fun lastChecked(): String {
+        val t = Updater.lastCheck(this)
+        if (t == 0L) return "Not checked yet"
+        return "Last checked " + android.text.format.DateUtils.getRelativeTimeSpanString(t, System.currentTimeMillis(),
+            android.text.format.DateUtils.MINUTE_IN_MILLIS).toString().replaceFirstChar { it.lowercase() }
+    }
+
+    private fun installUpdate(r: Updater.Release) {
+        // Android asks once for "Install unknown apps" for this app; the page refreshes when the user comes back.
+        if (!packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, "Allow Dynamic Island to install updates, then go back", Toast.LENGTH_LONG).show()
+            tryStart(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        Updater.install(this, r)
     }
 
     // ---- size & position --------------------------------------------------------------------
@@ -822,5 +921,6 @@ class MainActivity : Activity() {
         private const val REQ_PERMS = 7
         const val EXTRA_PAGE = "page"
         const val PAGE_SHORTCUTS = "shortcuts"
+        const val PAGE_UPDATES = "updates"
     }
 }

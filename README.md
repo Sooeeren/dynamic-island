@@ -20,7 +20,7 @@ detail of it is yours to change.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.2.0-7c5cff" alt="Version 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.3.0-7c5cff" alt="Version 0.3.0">
   <img src="https://img.shields.io/badge/Android-11%2B-30d158" alt="Android 11+">
   <img src="https://img.shields.io/badge/Kotlin-no%20dependencies-0a84ff" alt="Kotlin, no dependencies">
   <img src="https://img.shields.io/badge/size-2.6%20MB-64748b" alt="2.6 MB">
@@ -38,7 +38,8 @@ back into a small pill while it runs, and gets out of the way when nothing is ha
   Messages interrupt less important pop-ups instead of waiting in line.
 - **It understands your apps.** Deliveries, rides, flights, scores, workouts and more are recognised
   from the apps you already use. No integrations needed.
-- **Private.** No internet permission, no accounts, no analytics. Everything stays on your phone.
+- **Private.** No accounts, no analytics. Everything stays on your phone; the only thing that goes
+  online is the update check, which asks GitHub for the latest version and sends nothing about you.
 
 ## Features
 
@@ -98,6 +99,8 @@ matters for the small island: minutes, a score, heart rate, kW or a gate.
 - **Shelf**: drag text or links onto the island to keep them, paste your clipboard, then copy, share
   or drag them out again.
 - **Two at once**: a second activity waits in a bubble; tap it or swipe sideways to switch.
+- **Updates in the app**: once a day it checks GitHub and tells you in the island; one tap downloads
+  and installs the new version (Android asks you to confirm). The daily check can be turned off.
 
 <table>
   <tr>
@@ -144,7 +147,7 @@ fully charged, and a volume bar.
 
 ## Install
 
-1. Download `DynamicIsland-0.2.0.apk` from the
+1. Download `DynamicIsland-0.3.0.apk` from the
    [latest release](https://github.com/Sooeeren/dynamic-island/releases/latest) and open it.
    If Play Protect warns you, tap **More details → Install anyway**.
 2. Open **Dynamic Island** and turn on the **Accessibility service** (it only draws the island; it

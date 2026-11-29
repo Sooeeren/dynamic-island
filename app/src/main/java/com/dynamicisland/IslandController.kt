@@ -264,6 +264,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         dm.registerDisplayListener(displayListener, handler)
         prefs.sp.registerOnSharedPreferenceChangeListener(prefListener)
         syncSources()
+        Updater.schedule(ctx)
     }
 
     fun stop() {
