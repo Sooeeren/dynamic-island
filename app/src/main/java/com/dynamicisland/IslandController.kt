@@ -188,6 +188,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     val media = MediaSource(this)
     val notifications = NotificationSource(this)
     private val privacy = PrivacySource(this)
+    private val brainrot = BrainrotSource(this)
     private val sources: List<Pair<Source, () -> Boolean>> = listOf(
         battery to { prefs.enabled(Feature.CHARGING) || prefs.enabled(Feature.BATTERY_ALERTS) },
         HotspotSource(this) to { prefs.enabled(Feature.HOTSPOT) },
@@ -202,6 +203,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         UnlockSource(this) to { prefs.enabled(Feature.UNLOCK) },
         FaceScanSource(this) to { prefs.enabled(Feature.FACE_SCAN) },
         BluetoothSource(this) to { prefs.enabled(Feature.BLUETOOTH) },
+        brainrot to { prefs.enabled(Feature.BRAINROT) },
     )
 
     private fun syncSources() {
@@ -224,6 +226,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             key in Prefs.LOOK_KEYS -> applyLook()
             key.startsWith("act.") || key.startsWith("app.") || key.startsWith("kind.") -> { rebindAll(); media.refresh(); notifications.rescan() }
             key.startsWith("selfie_") -> { privacy.publish(); rebindAll() }
+            key.startsWith("timer_") -> { prefs.forgetTimerApps(); brainrot.refresh(); rebindAll() }
             key.startsWith("g_") || key == "split" || key == "haptics" || key == Prefs.KEY_SHOW_IDLE ||
                 key == Prefs.KEY_HIDE_FULLSCREEN || key == "alert_duration" -> { view.haptics = prefs.haptics; render() }
             key == Prefs.KEY_SHORTCUTS || key == "entrance" -> Unit
@@ -332,6 +335,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         is IslandActivity.Progress, is IslandActivity.Timer, is IslandActivity.Navigation -> Feature.LIVE
         is IslandActivity.Privacy -> Feature.PRIVACY
         is IslandActivity.Selfie -> Feature.SELFIE
+        is IslandActivity.Brainrot -> Feature.BRAINROT
         is IslandActivity.Live -> a.kind.feature
         is IslandActivity.Shelf -> Feature.SHELF
         is IslandActivity.Messages -> Feature.MESSAGES
@@ -387,6 +391,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private fun entranceFor(a: IslandActivity): Entrance = when (a) {
         is IslandActivity.Live -> prefs.entranceFor(a.kind.feature, a.kind, a.packageName)
         is IslandActivity.Music -> prefs.entranceFor(Feature.MUSIC, null, a.packageName)
+        is IslandActivity.Brainrot -> prefs.entranceFor(Feature.BRAINROT, null, a.packageName)
         else -> prefs.entranceFor(featureOf(a), null, null)
     }
 
@@ -704,6 +709,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         is IslandActivity.Navigation -> NavigationCard(ctx)
         is IslandActivity.Privacy -> PrivacyCard(ctx)
         is IslandActivity.Selfie -> SelfieCard(ctx, this)
+        is IslandActivity.Brainrot -> BrainrotCard(ctx, this)
         is IslandActivity.Live -> LiveCard(ctx)
         is IslandActivity.Shelf -> ShelfCard(ctx, this)
         is IslandActivity.Messages -> MessagesCard(ctx, this)
@@ -723,7 +729,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             dragging -> compactSpec(dropCard, global)
             pnl != null -> expandedSpec(pnl, global)
             demo == Demo.IDLE -> idleSpec()
-            fullscreen && prefs.hideFullscreen && cur == null && demo == null -> fullscreenBuddy() ?: hiddenSpec()
+            fullscreen && prefs.hideFullscreen && cur == null && demo == null -> fullscreenSpec() ?: hiddenSpec()
             cur is Alert.Message -> {
                 val anim = cur.data.anim ?: global
                 if (cur.data.style == AlertStyle.WIDE) compactSpec(cur.card, anim) else expandedSpec(cur.card, anim)
@@ -744,12 +750,18 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         view.present(spec)
     }
 
-    /** Camera apps usually run fullscreen, which would hide the buddy exactly when it is needed. */
-    private fun fullscreenBuddy(): Spec? {
-        if (!prefs.buddyFullscreen) return null
-        val s = ongoing.values.firstOrNull { it is IslandActivity.Selfie } ?: return null
-        return compactSpec(cards.getValue(s.key), animFor(s))
+    /** Camera apps, stories and short videos run fullscreen, which would hide the buddy / timer exactly when needed. */
+    private fun fullscreenSpec(): Spec? {
+        val a = sortedOngoing().firstOrNull {
+            (it is IslandActivity.Selfie && prefs.buddyFullscreen) || (it is IslandActivity.Brainrot && prefs.timerFullscreen)
+        } ?: return null
+        val card = cards.getValue(a.key)
+        val big = a is IslandActivity.Brainrot && expanded && primary()?.key == a.key
+        return if (big) expandedSpec(card, animFor(a)) else compactSpec(card, animFor(a))
     }
+
+    /** The accessibility service saw a window open. */
+    fun onWindow(pkg: String, cls: String) = brainrot.onWindow(pkg, cls)
 
     fun hideBuddy() = privacy.hideBuddy()
 
@@ -929,7 +941,11 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         }, 350)
     }
 
-    fun showUnlock() {
+    /** The unlock animation already played for this unlock, before Android reported it. */
+    var unlockAnnounced = false
+
+    fun showUnlock(early: Boolean = false) {
+        if (early) unlockAnnounced = true
         val afterFace = faceScanShowing()
         unlockCard.accentOverride = prefs.actRule(Feature.UNLOCK).color.takeIf { it != 0 }
         unlockCard.play(afterFace)
@@ -1121,7 +1137,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         private const val STALE_LOW_MS = 4000L
         private const val MAX_QUEUE = 6
         /** Face unlock gives up after a few seconds; so does the scan animation. */
-        private const val FACE_SCAN_MS = 6000L
+        const val FACE_SCAN_MS = 6000L
         const val DEMO_KEY = "demo"
         const val PREVIEW_MUSIC = "preview_music"
     }

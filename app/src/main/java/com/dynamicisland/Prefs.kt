@@ -43,7 +43,34 @@ enum class Feature(
     VOLUME("f_volume", "Volume changes", "A volume bar when you press the volume keys", false, false, 0),
     PRIVACY("f_privacy", "Camera & mic in use", "A green (camera) or orange (mic) dot beside the island while an app uses them", true, false, 0),
     SELFIE("f_selfie", "Front camera buddy", "A cute animal beside the lens while the front camera is on, so you look into the camera", true, false, 0xFFFF375F.toInt()),
+    BRAINROT("f_brainrot", "Brainrot timer", "Counts how long you scroll in Instagram, TikTok and other apps you choose", false, false, 0),
 }
+
+// ---- brainrot timer -------------------------------------------------------------------------
+
+/** When the running time turns orange and red (minutes; 0 = never). */
+enum class TimerColors(val title: String, private val orange: Int, private val red: Int) {
+    STRICT("5 / 10 min", 5, 10), NORMAL("10 / 20 min", 10, 20), RELAXED("20 / 40 min", 20, 40), OFF("Always white", 0, 0);
+
+    fun color(ms: Long): Int {
+        val m = ms / 60_000
+        return when {
+            red in 1..m -> 0xFFFF453A.toInt()
+            orange in 1..m -> 0xFFFF9F0A.toInt()
+            else -> 0xFFFFFFFF.toInt()
+        }
+    }
+}
+
+enum class TimerNudge(val title: String, val minutes: Int) {
+    OFF("Off", 0), M5("5 min", 5), M10("10 min", 10), M15("15 min", 15), M30("30 min", 30),
+}
+
+/** Apps the timer starts with; only the installed ones show up in the settings. */
+val TIMER_APPS = setOf(
+    "com.instagram.android", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.google.android.youtube",
+    "com.snapchat.android", "com.twitter.android", "com.reddit.frontpage", "com.facebook.katana", "com.instagram.barcelona",
+)
 
 // ---- front camera buddy ---------------------------------------------------------------------
 
@@ -281,6 +308,26 @@ class Prefs(context: Context) {
         get() = bool("selfie_fullscreen", true)
         set(v) = putBool("selfie_fullscreen", v)
 
+    // ---- brainrot timer ----------------------------------------------------------------------
+
+    private var timerAppsCache: Set<String>? = null
+    /** Asked on every window change, so it is kept in memory. */
+    var timerApps: Set<String>
+        get() = timerAppsCache ?: (sp.getStringSet(KEY_TIMER_APPS, null)?.toSet() ?: TIMER_APPS).also { timerAppsCache = it }
+        set(v) { timerAppsCache = v; sp.edit().putStringSet(KEY_TIMER_APPS, v).apply() }
+    /** The settings screen and the service each have their own [Prefs]. */
+    fun forgetTimerApps() { timerAppsCache = null }
+    var timerColors: TimerColors
+        get() = enum("timer_colors", TimerColors.NORMAL)
+        set(v) = putEnum("timer_colors", v)
+    var timerNudge: TimerNudge
+        get() = enum("timer_nudge", TimerNudge.OFF)
+        set(v) = putEnum("timer_nudge", v)
+    /** Stories and short videos often hide the status bar; keep the timer visible there. */
+    var timerFullscreen: Boolean
+        get() = bool("timer_fullscreen", true)
+        set(v) = putBool("timer_fullscreen", v)
+
     // ---- size & position (dp / percent) -----------------------------------------------------
 
     var offsetX: Int
@@ -427,6 +474,7 @@ class Prefs(context: Context) {
 
     companion object {
         const val MAX_SHORTCUTS = 6
+        const val KEY_TIMER_APPS = "timer_apps"
         const val KEY_STYLE = "style"
         const val KEY_ANIM_SPEED = "anim_speed"
         const val KEY_SHORTCUTS = "shortcuts"

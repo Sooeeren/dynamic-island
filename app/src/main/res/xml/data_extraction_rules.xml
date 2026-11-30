@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: how long apps were used stays on this phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="brainrot.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="brainrot.xml" />
+    </device-transfer>
+</data-extraction-rules>

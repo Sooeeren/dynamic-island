@@ -35,7 +35,7 @@ These decide most design questions:
 
 | Path | What it does |
 | --- | --- |
-| `IslandService` (`Services.kt`) | The accessibility service. It is only used to get a `TYPE_ACCESSIBILITY_OVERLAY` window; it reads no screen content |
+| `IslandService` (`Services.kt`) | The accessibility service. It is only used to get a `TYPE_ACCESSIBILITY_OVERLAY` window; it reads no screen content (window events only give the brainrot timer the open app's name) |
 | `NotificationListener` (`Services.kt`) | Gives access to media sessions and notifications; `IslandBus` links the services and the settings screen |
 | `IslandController.kt` | The brain: windows, what to show (panel → alert → ongoing activity → idle), alert queue with levels, bubble, gestures, geometry from the display cutout, rules, previews |
 | `ui/IslandView.kt` | Draws and animates the pill (5 animation styles), the bubble, alert effects, entrance animations, clipping, touch / gestures |
@@ -43,6 +43,7 @@ These decide most design questions:
 | `Live.kt` | Smart notifications: `LiveKind`, `LiveClassifier` (package list + keywords + category), metric extraction, `SmartNotifications`, `LiveCard` |
 | `Extras.kt` | Shelf (drag & drop, clipboard), unlock and face scan animations, Bluetooth, real audio waveform (`Waveform`) |
 | `Selfie.kt` | Front camera buddy: `SelfieCard` and `BuddyView` (animated emoji, text, arrow, sparkles, hearts drawn from the clock). `PrivacySource` decides front vs back camera |
+| `Brainrot.kt` | Brainrot timer: `BrainrotSource` (which chosen app is in front, from window events), `BrainrotStats` (today only, `brainrot` prefs file, excluded from backups), `BrainrotCard` |
 | `Messages.kt` | Unreplied messages: `UnrepliedMessages` keeps unanswered chats as one activity, `MessagesCard`, shared `replyFor` |
 | `sources/Sources.kt` | Event sources: battery, hotspot, torch, ringer, airplane, audio devices, media sessions, calls / live notifications / replies, volume, camera & mic |
 | `sources/DeviceControls.kt` | Brightness, volume, flashlight strength, ringer, global actions for quick controls |
@@ -112,3 +113,5 @@ Add a line when you work on this project (name, what you did, date).
   the fly-in switch (2026-11-29).
 - **Claude** (Anthropic): front camera buddy (a customizable animal beside the lens while the front
   camera is on), and "Test it" buttons that no longer use a stale controller (2026-11-29).
+- **Claude** (Anthropic): brainrot timer (counts time in chosen apps, off by default), and the face scan
+  shows "Unlocked" as soon as the device is unlocked instead of waiting for USER_PRESENT (2026-11-30).

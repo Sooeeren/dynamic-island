@@ -53,6 +53,7 @@ class MainActivity : Activity() {
         data class App(val pkg: String) : Page
         data object Gestures : Page
         data object Shortcuts : Page
+        data object TimerApps : Page
         data object Try : Page
         data object Updates : Page
     }
@@ -195,6 +196,7 @@ class MainActivity : Activity() {
             is Page.App -> app(c, page.pkg)
             Page.Gestures -> gestures(c)
             Page.Shortcuts -> shortcuts(c)
+            Page.TimerApps -> timerApps(c)
             Page.Try -> tryIt(c)
             Page.Updates -> updates(c)
         }
@@ -485,6 +487,7 @@ class MainActivity : Activity() {
         Feature.VOLUME -> R.drawable.ic_volume
         Feature.PRIVACY -> R.drawable.ic_camera
         Feature.SELFIE -> R.drawable.ic_paw
+        Feature.BRAINROT -> R.drawable.ic_timer
         Feature.DELIVERY -> R.drawable.ic_delivery
         Feature.TRAVEL -> R.drawable.ic_airplane
         Feature.SPORTS -> R.drawable.ic_trophy
@@ -513,7 +516,7 @@ class MainActivity : Activity() {
     private fun hasColor(f: Feature) = f !in setOf(Feature.NOTIFICATIONS, Feature.CALLS, Feature.PRIVACY)
     private fun isOngoing(f: Feature) = f in setOf(Feature.MUSIC, Feature.CALLS, Feature.CHARGING, Feature.HOTSPOT, Feature.FLASHLIGHT,
         Feature.LIVE, Feature.DELIVERY, Feature.TRAVEL, Feature.SPORTS, Feature.WORKOUT, Feature.RECORDING, Feature.ALARMS,
-        Feature.MESSAGES, Feature.SELFIE)
+        Feature.MESSAGES, Feature.SELFIE, Feature.BRAINROT)
 
     private fun activities(c: LinearLayout) {
         header(c, "Live activities", "Choose what appears in the island and how each one looks.")
@@ -589,6 +592,7 @@ class MainActivity : Activity() {
             })
         }
         if (f == Feature.SELFIE) buddySettings(c)
+        if (f == Feature.BRAINROT) brainrotSettings(c)
         // Looked up again on tap: the service may have made a new controller since the page was built.
         if (testFor(f) != null) c.addView(ui.button("Test it") { testFor(f)?.invoke() }, ui.lp(top = 20))
     }
@@ -630,6 +634,65 @@ class MainActivity : Activity() {
         c.addView(ui.hint("Only the front camera brings the buddy. The back camera keeps the normal green dot, and face " +
             "unlock on the lock screen is ignored. The colour above tints the text, arrow and sparkles."),
             ui.lp(top = 8, start = 6, end = 6))
+    }
+
+    private fun brainrotSettings(c: LinearLayout) {
+        val installed = launcherApps()
+        val counted = installed.filter { it.pkg in prefs.timerApps }
+        val s = ui.section(c, "Timer")
+        ui.add(s, ui.navRow("Apps", counted.joinToString { it.label }.ifEmpty { "Choose the apps to count" },
+            ui.iconTile(R.drawable.ic_apps, Palette.BLUE), counted.size.toString()) { open(Page.TimerApps) })
+        ui.add(s, ui.chipsRow("Turns orange / red after", TimerColors.entries.map { it.title }, prefs.timerColors.ordinal,
+            "A colour picked above is used all the time instead.") { prefs.timerColors = TimerColors.entries[it] })
+        ui.add(s, ui.chipsRow("Remind me every", TimerNudge.entries.map { it.title }, prefs.timerNudge.ordinal,
+            "A short alert with how long you've been scrolling.") { prefs.timerNudge = TimerNudge.entries[it] })
+        ui.add(s, ui.switchRow("Also in fullscreen", "Stories and short videos often hide the status bar; show the timer anyway",
+            prefs.timerFullscreen) { prefs.timerFullscreen = it })
+
+        val stats = BrainrotStats(this)
+        val used = counted.filter { stats.opens(it.pkg) > 0 }.sortedByDescending { stats.time(it.pkg) }
+        if (used.isNotEmpty()) {
+            val today = ui.section(c, "Today · ${spokenTime(stats.total(prefs.timerApps))}")
+            for (a in used) ui.add(today, ui.row().apply {
+                setPadding(dpi(16), dpi(10), dpi(18), dpi(10))
+                minimumHeight = dpi(52)
+                addView(appIconView(a.pkg), ui.lp(w = dpi(30), h = dpi(30), end = 14))
+                addView(ui.column().apply {
+                    addView(text(16f, Palette.WHITE, 500).apply { text = a.label })
+                    val n = stats.opens(a.pkg)
+                    addView(text(13f, Palette.SECONDARY).apply { text = if (n == 1) "Opened once" else "Opened $n times" }, ui.lp(top = 2))
+                }, ui.lp(w = 0, weight = 1f))
+                addView(text(14f, Palette.SECONDARY).apply { text = spokenTime(stats.time(a.pkg)) }, ui.lp(w = WRAP))
+            })
+        }
+        c.addView(ui.hint("Pauses when you leave the app or the screen turns off; coming back within 30 seconds continues. " +
+            "Today's times stay on this phone and are cleared at midnight."), ui.lp(top = 8, start = 6, end = 6))
+    }
+
+    private fun timerApps(c: LinearLayout) {
+        header(c, "Timer apps", "The timer runs while one of these is open.")
+        // Chosen apps first, but without jumping around while you tap.
+        val apps = launcherApps().sortedByDescending { it.pkg in prefs.timerApps }
+        val list = ui.section(c, null)
+        for (a in apps) ui.add(list, checkRow(a, a.pkg in prefs.timerApps) {
+            val on = a.pkg !in prefs.timerApps
+            prefs.timerApps = if (on) prefs.timerApps + a.pkg else prefs.timerApps - a.pkg
+            on
+        })
+    }
+
+    /** App row with a check mark; [onTap] returns whether it is checked now. */
+    private fun checkRow(a: AppEntry, checked: Boolean, onTap: () -> Boolean) = ui.row().apply {
+        val check = text(18f, Ui.SELECTED, 700).apply { text = if (checked) "✓" else "" }
+        setPadding(dpi(16), dpi(10), dpi(18), dpi(10))
+        minimumHeight = dpi(52)
+        isClickable = true
+        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null,
+            rounded(Color.WHITE, dp(18)))
+        setOnClickListener { check.text = if (onTap()) "✓" else "" }
+        addView(appIconView(a.pkg), ui.lp(w = dpi(30), h = dpi(30), end = 14))
+        addView(text(16f, Palette.WHITE, 500).apply { text = a.label }, ui.lp(w = 0, weight = 1f))
+        addView(check, ui.lp(w = WRAP))
     }
 
     /** A titled one-line text field inside a settings card. */
@@ -727,6 +790,7 @@ class MainActivity : Activity() {
             } }
             Feature.PRIVACY -> { { ctl.preview(Preview.PRIVACY) } }
             Feature.SELFIE -> { { ctl.preview(Preview.SELFIE) } }
+            Feature.BRAINROT -> { { ctl.preview(Preview.BRAINROT) } }
             Feature.VOLUME -> null
         }
     }

@@ -52,7 +52,7 @@ class RingView(context: Context) : View(context) {
     }
 }
 
-private fun Context.chronometer(sizeSp: Float, color: Int) = Chronometer(this).apply {
+internal fun Context.chronometer(sizeSp: Float, color: Int) = Chronometer(this).apply {
     textSize = sizeSp
     setTextColor(color)
     includeFontPadding = false

@@ -10,6 +10,7 @@ import android.os.SystemClock
 import com.dynamicisland.ui.Palette
 import com.dynamicisland.ui.accentFrom
 import com.dynamicisland.ui.appIcon
+import com.dynamicisland.ui.appLabel
 import com.dynamicisland.ui.icon
 
 /** Things the settings screen can show in the island for trying out. */
@@ -19,7 +20,7 @@ enum class Preview(val title: String) {
     SHORTCUTS("Shortcuts"), SILENT("Silent"), FLASHLIGHT("Flashlight"),
     DELIVERY("Delivery"), RIDE("Ride"), FLIGHT("Flight"), SPORTS("Sports"), WORKOUT("Workout"), RECORDING("Recording"),
     ALARM("Alarm"), DOORBELL("Doorbell"), EV("EV charging"), PRINT("3D print"), UNLOCK("Unlock"), FACE_SCAN("Face scan"),
-    MESSAGES("Unreplied messages"), PRIVACY("Camera & mic"), SELFIE("Front camera buddy"), SHELF("Shelf"),
+    MESSAGES("Unreplied messages"), PRIVACY("Camera & mic"), SELFIE("Front camera buddy"), BRAINROT("Brainrot timer"), SHELF("Shelf"),
     BUSY("Everything at once"),
 }
 
@@ -141,6 +142,17 @@ internal object Previews {
                 if (!c.has(PREVIEW_SELFIE)) c.setOngoing(IslandActivity.Selfie(key = PREVIEW_SELFIE))
                 c.handler.removeCallbacksAndMessages(SELFIE_TOKEN)
                 c.handler.postAtTime({ c.removeOngoing(PREVIEW_SELFIE) }, SELFIE_TOKEN, SystemClock.uptimeMillis() + 9000)
+            }
+            Preview.BRAINROT -> {
+                val key = "preview_brainrot"
+                val pkg = c.prefs.timerApps.firstOrNull { ctx.appIcon(it) != null }
+                // Starts just before the colour changes, so that shows too.
+                c.setOngoing(IslandActivity.Brainrot(pkg ?: ctx.packageName, ctx.appLabel(pkg) ?: "Instagram",
+                    ctx.appIcon(pkg ?: ctx.packageName), now - 10 * 60_000 + 4000, 47 * 60_000, 9, 85 * 60_000, key))
+                c.selectedKey = key
+                c.peek(key, 2500, Feature.BRAINROT)
+                c.render()
+                removeLater(c, key, 12_000)
             }
             Preview.SHELF -> c.shelf.addClip(android.content.ClipData.newPlainText("Shelf", "https://example.com/an-interesting-article"))
             Preview.CONTROLS -> c.openControls()

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11: how long apps were used stays on this phone. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="brainrot.xml" />
+</full-backup-content>

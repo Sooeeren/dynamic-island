@@ -135,6 +135,11 @@ the usual dot). Pick a puppy, kitten, fox, panda, unicorn, … "Surprise me" or 
 choose how it moves (bounce, wiggle, peek-a-boo, heartbeat, spin, float), its size and side, and
 what sits on the other side of the camera: sparkles, another buddy, text, an arrow, eyes or hearts.
 
+**Brainrot timer.** Off by default. Turn it on and the island counts while you scroll in Instagram,
+TikTok, YouTube, Snapchat, X, Reddit or any app you choose. The time turns orange and then red, the
+big card shows today's total and how often you opened the app, and it can remind you every few
+minutes. The times never leave your phone.
+
 ## Customize everything
 
 <p align="center"><img src="docs/screenshots/settings.png" alt="Settings: home, look & animation, and a notification type"></p>

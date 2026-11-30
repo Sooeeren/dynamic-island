@@ -145,6 +145,23 @@ sealed class IslandActivity {
         override val priority get() = kind.priority
     }
 
+    /** One of the apps on the brainrot timer is in front. */
+    data class Brainrot(
+        val packageName: String,
+        val label: String,
+        val icon: Drawable?,
+        /** elapsedRealtime at which this visit would have started without pauses. */
+        val base: Long,
+        val todayMs: Long,
+        val opens: Int,
+        /** Today's time in all timer apps together. */
+        val allMs: Long,
+        override val key: String = KEY_BRAINROT,
+    ) : IslandActivity() {
+        /** Above music, so the running time stays visible while a video plays. */
+        override val priority get() = 85
+    }
+
     /** Items the user dropped on the island. */
     data class Shelf(val count: Int, val latest: String, override val key: String = KEY_SHELF) : IslandActivity() {
         override val priority get() = 20

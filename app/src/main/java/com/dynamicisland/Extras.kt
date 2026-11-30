@@ -301,22 +301,55 @@ class FaceScanCard(ctx: Context) : Card(ctx) {
 class FaceScanSource(c: IslandController) :
     ReceiverSource(c, Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT) {
     private val km = c.ctx.getSystemService(KeyguardManager::class.java)
+    private var watchUntil = 0L
+
+    /**
+     * USER_PRESENT only comes once the lock screen is gone (up to a second late, or after a swipe).
+     * The device counts as unlocked as soon as the face is accepted, but nothing announces that.
+     */
+    private val watch = object : Runnable {
+        override fun run() {
+            when {
+                !km.isDeviceLocked -> if (c.prefs.enabled(Feature.UNLOCK)) c.showUnlock(early = true) else c.endFaceScan()
+                SystemClock.uptimeMillis() < watchUntil -> c.handler.postDelayed(this, WATCH_MS)
+            }
+        }
+    }
+
+    private fun stopWatching() = c.handler.removeCallbacks(watch)
 
     override fun handle(intent: Intent, initial: Boolean) {
+        stopWatching()
         when (intent.action) {
-            Intent.ACTION_SCREEN_ON -> if (km.isKeyguardLocked && km.isDeviceSecure) c.showFaceScan()
+            Intent.ACTION_SCREEN_ON -> if (km.isKeyguardLocked && km.isDeviceSecure) {
+                c.showFaceScan()
+                watchUntil = SystemClock.uptimeMillis() + IslandController.FACE_SCAN_MS
+                c.handler.postDelayed(watch, FIRST_WATCH_MS)
+            }
             // With the unlock animation on, it replaces the scan itself (see showUnlock).
             Intent.ACTION_USER_PRESENT -> if (!c.prefs.enabled(Feature.UNLOCK)) c.endFaceScan()
             Intent.ACTION_SCREEN_OFF -> c.endFaceScan()
         }
     }
 
-    override fun onStopped() = c.endFaceScan()
+    override fun onStopped() {
+        stopWatching()
+        c.endFaceScan()
+    }
+
+    private companion object {
+        /** Lets the scan appear before a very fast unlock replaces it. */
+        const val FIRST_WATCH_MS = 300L
+        const val WATCH_MS = 50L
+    }
 }
 
-class UnlockSource(c: IslandController) : ReceiverSource(c, Intent.ACTION_USER_PRESENT) {
+class UnlockSource(c: IslandController) : ReceiverSource(c, Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_OFF) {
     override fun handle(intent: Intent, initial: Boolean) {
-        if (!initial) c.showUnlock()
+        // The face scan may have shown this unlock already; don't play it twice.
+        val announced = c.unlockAnnounced
+        c.unlockAnnounced = false
+        if (intent.action == Intent.ACTION_USER_PRESENT && !initial && !announced) c.showUnlock()
     }
 }
 

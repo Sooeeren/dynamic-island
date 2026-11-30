@@ -15,7 +15,8 @@ object IslandBus {
 
 /**
  * Hosts the island. We only use the accessibility service to get a TYPE_ACCESSIBILITY_OVERLAY window,
- * which is allowed to draw over the status bar and camera cutout. No screen content is read.
+ * which is allowed to draw over the status bar and camera cutout. No screen content is read; window
+ * events only tell the brainrot timer which app is open.
  */
 class IslandService : AccessibilityService() {
     private var controller: IslandController? = null
@@ -33,7 +34,12 @@ class IslandService : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        controller?.onWindow(pkg, event.className?.toString().orEmpty())
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
