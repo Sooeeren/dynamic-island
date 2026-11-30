@@ -44,12 +44,15 @@ import com.dynamicisland.ui.IslandView
 import com.dynamicisland.ui.IslandView.Content
 import com.dynamicisland.ui.IslandView.Spec
 import com.dynamicisland.ui.MusicCard
-import com.dynamicisland.ui.NavigationCard
+import com.dynamicisland.ui.Palette
 import com.dynamicisland.ui.PrivacyCard
 import com.dynamicisland.ui.ProgressCard
+import com.dynamicisland.ui.QuickAccessCard
 import com.dynamicisland.ui.QuickControlsCard
 import com.dynamicisland.ui.ShortcutsCard
 import com.dynamicisland.ui.TimerCard
+import com.dynamicisland.ui.VolumeCard
+import com.dynamicisland.ui.icon
 import com.dynamicisland.ui.TorchCard
 import com.dynamicisland.ui.dp
 import com.dynamicisland.ui.startSafely
@@ -136,6 +139,10 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private val cards = HashMap<String, Card>()
     private var expanded = false
     internal var selectedKey: String? = null
+    /** Who has the main island. It keeps it until it ends or something more important *starts*, so updates never swap it with the bubble. */
+    private var mainKey: String? = null
+    /** Activities that just ended; they are still shown in case they come right back. */
+    private val leaving = HashMap<String, Runnable>()
     private var sawStatusBar = false
     private var fullscreen = false
 
@@ -145,7 +152,8 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     /** Settings screen calibration: keep a sample island visible while sliders move. */
     private var demo: Demo? = null
 
-    enum class Demo { IDLE, SMALL, BIG }
+    /** [QUICK]: the resting island with its app icons, whatever else is running. */
+    enum class Demo { IDLE, SMALL, BIG, QUICK }
 
     // ---- alerts -----------------------------------------------------------------------------
 
@@ -154,6 +162,8 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         abstract val duration: Long
         val createdAt = SystemClock.elapsedRealtime()
         var shownAt = 0L
+        /** Made by a settings preview, so the next preview may take it away. */
+        var sample = false
 
         class Message(val card: AlertCard, val data: AlertData, override val duration: Long) : Alert() {
             override val level get() = data.level
@@ -174,6 +184,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     val dev = DeviceControls(service, handler)
     val shelf = Shelf(this)
     val smart = SmartNotifications(this)
+    val navigation = NavigationNotifications(this)
     val messages = UnrepliedMessages(this)
     private val dropCard by lazy { DropCard(ctx) }
     private val unlockCard by lazy { UnlockCard(ctx) }
@@ -182,6 +193,9 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private var dragging = false
     private val controlsCard by lazy { QuickControlsCard(ctx, this, dev) }
     private val shortcutsCard by lazy { ShortcutsCard(ctx, this) }
+    private val quickCard by lazy { QuickAccessCard(ctx) }
+    /** The app icons are what is on screen right now. */
+    private var quickShown = false
 
     private val battery = BatterySource(this)
     private val torch = TorchSource(this)
@@ -225,6 +239,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             key.startsWith(Prefs.FEATURE_PREFIX) -> syncSources()
             key in Prefs.LOOK_KEYS -> applyLook()
             key.startsWith("act.") || key.startsWith("app.") || key.startsWith("kind.") -> { rebindAll(); media.refresh(); notifications.rescan() }
+            key.startsWith(Prefs.QUICK_PREFIX) -> { loadQuick(); render() }
             key.startsWith("selfie_") -> { privacy.publish(); rebindAll() }
             key.startsWith("timer_") -> { prefs.forgetTimerApps(); brainrot.refresh(); rebindAll() }
             key.startsWith("g_") || key == "split" || key == "haptics" || key == Prefs.KEY_SHOW_IDLE ||
@@ -247,6 +262,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     fun start() {
         geo = computeGeometry()
         started = true
+        loadQuick()
         applyLook()
         view.setOnApplyWindowInsetsListener { _, insets ->
             // Hide in fullscreen apps (videos, games). Only trust this once we have seen the
@@ -363,17 +379,27 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
 
     fun has(key: String) = ongoing.containsKey(key)
 
-    fun setOngoing(a: IslandActivity) {
-        val isNew = !ongoing.containsKey(a.key)
+    /** Returns whether it was not in the island before. */
+    fun setOngoing(a: IslandActivity): Boolean {
+        leaving.remove(a.key)?.let(handler::removeCallbacks)
+        val old = ongoing[a.key]
+        val isNew = old == null
+        // Settle who is in front before the newcomer counts.
+        val main = primary()
         ongoing[a.key] = a
+        // A notification can turn into something else (a download into a timer): that needs another card.
+        if (old != null && old.javaClass != a.javaClass) cards.remove(a.key)
         val card = cards.getOrPut(a.key) { createCard(a) }
         applyRule(card, a)
         card.bind(a)
         if (a is IslandActivity.Music) updateWave()
         if (isNew) {
-            // A more important activity takes the island back from a manual selection.
-            val sel = selectedKey?.let { ongoing[it] }
-            if (sel != null && sel.priority < a.priority) selectedKey = null
+            // Something more important takes the island and the other one moves to the side,
+            // but nothing except a call or alarm changes a card that is open right now.
+            if (main == null || (main.priority < a.priority && (!expanded || a.priority >= URGENT))) {
+                selectedKey = null
+                mainKey = a.key
+            }
         }
         render()
         if (isNew && a.key != DEMO_KEY) {
@@ -383,6 +409,18 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
                 view.enter(style, card.minimalIcon(), intoBubble)
             }
         }
+        return isNew
+    }
+
+    /**
+     * For things that often come straight back (a notification that is replaced, the gap between two
+     * songs): ends it only if it stays away, so the island doesn't jump to another activity and back.
+     */
+    fun removeSoon(key: String) {
+        if (!ongoing.containsKey(key) || leaving.containsKey(key)) return
+        val r = Runnable { leaving.remove(key); removeOngoing(key) }
+        leaving[key] = r
+        handler.postDelayed(r, COMEBACK_MS)
     }
 
     /** Set while a settings preview runs, so it shows the style being picked. */
@@ -396,11 +434,15 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     }
 
     fun removeOngoing(key: String) {
+        leaving.remove(key)?.let(handler::removeCallbacks)
+        val wasFront = primary()?.key == key
         if (ongoing.remove(key) == null) return
         cards.remove(key)
+        if (mainKey == key) mainKey = null
         if (key == KEY_MUSIC) updateWave()
         if (selectedKey == key) selectedKey = null
-        if (ongoing.isEmpty()) setExpanded(false, render = false)
+        // The open card is over: close it rather than opening another activity in its place.
+        if (wasFront || ongoing.isEmpty()) setExpanded(false, render = false)
         queue.removeAll { it is Alert.Peek && it.key == key }
         val cur = current
         if (cur is Alert.Peek && cur.key == key) { finishAlert(); return }
@@ -412,8 +454,14 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
      * Only if the user set that activity to "Big".
      */
     fun peek(key: String, durationMs: Long, feature: Feature? = null, level: AlertLevel = AlertLevel.PEEK, big: Boolean? = null) {
-        if (big == false) return
-        if (big == null && feature != null && prefs.actRule(feature).size != IslandSize.BIG) return
+        if (big == false || (big == null && feature != null && prefs.actRule(feature).size != IslandSize.BIG)) {
+            // Staying small is no reason to lose an effect picked for exactly this activity.
+            val own = effectFor(ongoing[key])
+            if (own != null && current == null && panel == null && primary()?.key == key) view.playEffect(own, effectColor(key))
+            return
+        }
+        // Something else has the island: this one goes to the side instead of popping over it.
+        if (level < AlertLevel.HIGH && !sampling && prefs.splitBubble && primary()?.key != key) return
         enqueue(Alert.Peek(key, durationMs, level))
     }
 
@@ -466,6 +514,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private val alertTimeout = Runnable { finishAlert() }
 
     private fun enqueue(a: Alert) {
+        if (sampling) a.sample = true
         // Same group (e.g. ringer, one chat) → the newest replaces the older ones.
         if (a is Alert.Message && a.data.group != null) {
             val g = a.data.group
@@ -477,7 +526,12 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
                 return
             }
         }
-        if (a is Alert.Peek) queue.removeAll { it is Alert.Peek && it.key == a.key }
+        if (a is Alert.Peek) {
+            queue.removeAll { it is Alert.Peek && it.key == a.key }
+            // Already popped open: just stay a bit longer instead of closing and opening again.
+            val cur = current
+            if (cur is Alert.Peek && cur.key == a.key && panel == null) { scheduleEnd(a.duration, force = true); return }
+        }
 
         if (panel != null) {
             if (a.level == AlertLevel.HIGH) closePanel(render = false) else { insert(a); return }
@@ -514,6 +568,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     }
 
     private fun show(a: Alert) {
+        if (sampling) a.sample = true
         current = a
         a.shownAt = SystemClock.elapsedRealtime()
         currentEndsAt = 0L
@@ -534,13 +589,15 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         if (effect == null || effect == AlertEffect.NONE) return
         val color = when (a) {
             is Alert.Message -> a.data.accent ?: a.data.tint ?: IslandTheme.accent
-            is Alert.Peek -> (ongoing[a.key] as? IslandActivity.Live)?.kind?.color
-                ?: if (a.key.startsWith("call:")) 0xFF30D158.toInt() else IslandTheme.accent
+            is Alert.Peek -> effectColor(a.key)
             else -> IslandTheme.accent
         }
         // A ringing call or alarm keeps its effect going until answered.
         view.playEffect(effect, color, loop = a is Alert.Peek && a.level == AlertLevel.HIGH)
     }
+
+    private fun effectColor(key: String): Int = (ongoing[key] as? IslandActivity.Live)?.kind?.color
+        ?: if (key.startsWith("call:")) 0xFF30D158.toInt() else IslandTheme.accent
 
     /** Ends the current alert after [ms]; without [force] it can only make it shorter. */
     private fun scheduleEnd(ms: Long, force: Boolean) {
@@ -628,10 +685,16 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         if (panel != null) closePanel() else setExpanded(false)
     }
 
+    private fun stayMs(): Long {
+        val card = primary()?.let { cards[it.key] } ?: return AUTO_COLLAPSE_MS
+        card.detailed = true // it decides how long
+        return card.stayMs
+    }
+
     private fun setExpanded(e: Boolean, render: Boolean = true) {
         expanded = e
         handler.removeCallbacks(autoCollapse)
-        if (e && demo == null) handler.postDelayed(autoCollapse, AUTO_COLLAPSE_MS)
+        if (e && demo == null) handler.postDelayed(autoCollapse, stayMs())
         if (render) render()
     }
 
@@ -643,6 +706,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             current = null
         }
         panel = card
+        samplePanel = sampling
         handler.removeCallbacks(autoCollapse)
         handler.postDelayed(autoCollapse, PANEL_TIMEOUT_MS)
         render()
@@ -677,7 +741,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             setExpanded(false)
             return
         }
-        if (d == Demo.IDLE) removeOngoing(DEMO_KEY)
+        if (d == Demo.IDLE || d == Demo.QUICK) removeOngoing(DEMO_KEY)
         else {
             setOngoing(IslandActivity.Charging(72, false, 47 * 60_000L, key = DEMO_KEY))
             selectedKey = DEMO_KEY
@@ -690,7 +754,12 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private fun sortedOngoing() = ongoing.values.sortedByDescending { it.priority }
 
     private fun primary(): IslandActivity? =
-        selectedKey?.let { ongoing[it] } ?: ongoing.values.maxByOrNull { it.priority }
+        selectedKey?.let { ongoing[it] } ?: mainKey?.let { ongoing[it] }
+            ?: ongoing.values.maxByOrNull { it.priority }?.also { mainKey = it.key }
+
+    /** The running activity moves to the bubble while a small alert has the pill. */
+    private fun aside(): IslandActivity? =
+        if (!prefs.splitBubble) null else primary()?.takeIf { it.key != KEY_PRIVACY }
 
     /** The activity shown in the side bubble: the next most important one (camera / mic has its dot instead). */
     private fun secondary(p: IslandActivity?): IslandActivity? =
@@ -701,7 +770,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     private fun createCard(a: IslandActivity): Card = when (a) {
         is IslandActivity.Music -> MusicCard(ctx, this)
         is IslandActivity.Call -> CallCard(ctx)
-        is IslandActivity.Charging -> ChargingCard(ctx)
+        is IslandActivity.Charging -> ChargingCard(ctx, this)
         is IslandActivity.Hotspot -> HotspotCard(ctx)
         is IslandActivity.Flashlight -> TorchCard(ctx, this)
         is IslandActivity.Progress -> ProgressCard(ctx)
@@ -729,18 +798,19 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             dragging -> compactSpec(dropCard, global)
             pnl != null -> expandedSpec(pnl, global)
             demo == Demo.IDLE -> idleSpec()
+            demo == Demo.QUICK -> quickSpec() ?: idleSpec()
             fullscreen && prefs.hideFullscreen && cur == null && demo == null -> fullscreenSpec() ?: hiddenSpec()
             cur is Alert.Message -> {
                 val anim = cur.data.anim ?: global
-                if (cur.data.style == AlertStyle.WIDE) compactSpec(cur.card, anim) else expandedSpec(cur.card, anim)
+                if (cur.data.style == AlertStyle.WIDE) compactSpec(cur.card, anim, aside()) else expandedSpec(cur.card, anim)
             }
-            cur is Alert.Custom -> compactSpec(cur.card, global)
-            cur is Alert.Peek && cards[cur.key] != null -> expandedSpec(cards.getValue(cur.key), animFor(ongoing[cur.key]))
-            p != null && expanded -> expandedSpec(cards.getValue(p.key), animFor(p))
+            cur is Alert.Custom -> compactSpec(cur.card, global, if (cur.card is FaceScanCard || cur.card is UnlockCard) null else aside())
+            cur is Alert.Peek && cards[cur.key] != null -> expandedSpec(cards.getValue(cur.key).also { it.detailed = false }, animFor(ongoing[cur.key]))
+            p != null && expanded -> expandedSpec(cards.getValue(p.key).also { it.detailed = demo == null }, animFor(p))
             p != null -> compactSpec(cards.getValue(p.key), animFor(p), secondary(p))
-            prefs.showIdle -> idleSpec()
-            else -> hiddenSpec()
+            else -> quickSpec() ?: if (prefs.showIdle || stage) idleSpec() else hiddenSpec()
         }
+        quickShown = spec.card === quickCard
         // Double taps only make sense on the collapsed island; elsewhere taps must feel instant.
         view.doubleTapEnabled = pnl == null && cur == null && !expanded &&
             prefs.gesture(Gesture.DOUBLE_TAP) != GestureAction.NONE
@@ -808,6 +878,11 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
             touchable = (gesturesActive || prefs.enabled(Feature.SHELF)) && demo == null, anim = prefs.animStyle)
     }
 
+    private fun loadQuick() = quickCard.set(prefs.quickLeft, prefs.quickRight)
+
+    private fun quickSpec(): Spec? =
+        if (!prefs.quickOn || quickCard.isEmpty) null else compactSpec(quickCard, prefs.animStyle)
+
     private fun compactSpec(card: Card, anim: AnimStyle, second: IslandActivity? = null): Spec {
         val side = d(card.compactSideDp) * prefs.compactScale / 100f
         val bubbleW = if (second != null) geo.h + d(6) else 0f
@@ -818,7 +893,8 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         val l = RectF(rect.left + pad, rect.top, max(rect.left + pad, geo.cx - geo.gapHalf), rect.bottom)
         val r = RectF(min(rect.right - pad, geo.cx + geo.gapHalf), rect.top, rect.right - pad, rect.bottom)
         val bubble = second?.let { RectF(rect.right + d(6), rect.top, rect.right + d(6) + geo.h, rect.bottom) }
-        val icon = second?.let { cards[it.key]?.minimalIcon() }
+        // A copy: fading the bubble would otherwise fade the same icon in the pill.
+        val icon = second?.let { cards[it.key]?.minimalIcon() }?.let { it.constantState?.newDrawable()?.mutate() ?: it }
         return Spec(rect, geo.h / 2, 1f, Content.COMPACT, card, left = l, right = r, touchable = true,
             anim = anim, bubble = bubble, bubbleIcon = icon)
     }
@@ -1017,6 +1093,18 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         }
     }
 
+    override fun onTapAt(x: Float): Boolean {
+        if (!quickShown) return false
+        val pkg = when {
+            x < geo.cx - geo.gapHalf -> quickCard.leftApp
+            x > geo.cx + geo.gapHalf -> quickCard.rightApp
+            else -> null
+        } ?: return false
+        val launch = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        haptic()
+        return ctx.startSafely(launch)
+    }
+
     override fun onTap() {
         if (replyCard != null) return
         val cur = current
@@ -1074,6 +1162,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     /** Tapping the bubble swaps it with the main island. */
     override fun onBubbleTap() {
         val p = primary() ?: return
+        if (current != null) { haptic(); finishAlert(); return } // the bubble is the activity the alert pushed aside
         val s = secondary(p) ?: return
         haptic()
         selectedKey = s.key
@@ -1095,7 +1184,7 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         val rc = replyCard
         when {
             rc != null -> endReply(rc, sent = false)
-            panel != null -> closePanel()
+            panel != null -> if (!stage) closePanel() // settings keep the panel up while you tap through the list
             expanded && demo == null -> setExpanded(false)
         }
     }
@@ -1103,27 +1192,110 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
     override fun onUserInteraction() {
         if (expanded || panel != null) {
             handler.removeCallbacks(autoCollapse)
-            if (demo == null) handler.postDelayed(autoCollapse, if (panel != null) PANEL_TIMEOUT_MS else AUTO_COLLAPSE_MS)
+            if (demo == null) handler.postDelayed(autoCollapse, if (panel != null) PANEL_TIMEOUT_MS else stayMs())
         }
     }
 
     // ---- previews ---------------------------------------------------------------------------
 
-    fun preview(kind: Preview) = Previews.run(this, kind)
+    /** A settings page is open: the island stays visible even when nothing is happening. */
+    private var stage = false
+    /** Samples last until the page closes instead of a few seconds. */
+    internal var holdSamples = false
+        private set
+    private var sampling = false
+    private var samplePanel = false
+    private val volumeSample by lazy { VolumeCard(ctx) }
 
-    /** Settings: plays [style] by starting the music preview afresh (the island shrinks first). */
-    fun previewEntrance(style: Entrance) {
-        val again = has(PREVIEW_MUSIC)
-        removeOngoing(PREVIEW_MUSIC)
-        handler.postDelayed({
-            forcedEntrance = style
-            Previews.run(this, Preview.MUSIC)
+    fun setStage(on: Boolean, hold: Boolean) {
+        handler.removeCallbacksAndMessages(REPLAY)
+        holdSamples = on && hold
+        stage = on
+        clearSamples()
+    }
+
+    /** Runs [block]; whatever it shows counts as a sample. */
+    internal fun sample(block: () -> Unit) {
+        val outer = sampling
+        sampling = true
+        try { block() } finally { sampling = outer }
+    }
+
+    fun preview(kind: Preview) = sample { Previews.run(this, kind) }
+    fun previewKind(k: LiveKind) = sample { Previews.kind(this, k) }
+
+    fun clearSamples() {
+        if (selectedKey in Previews.keys) setExpanded(false, render = false)
+        Previews.clear(this)
+        queue.removeAll { it.sample }
+        if (panel != null && samplePanel) closePanel(render = false)
+        if (current?.sample == true) finishAlert() else render()
+    }
+
+    /**
+     * Settings: shows a sample after a change. With [restart] the island first goes back to rest, so
+     * animations, effects and sizes are seen from the start. Quick changes (sliders) only play once.
+     */
+    fun replay(restart: Boolean, entrance: Entrance? = null, delayMs: Long = 40, run: () -> Unit) {
+        handler.removeCallbacksAndMessages(REPLAY)
+        val play = Runnable {
+            forcedEntrance = entrance
+            sample(run)
             forcedEntrance = null
-        }, if (again) 450 else 0)
+        }
+        handler.postDelayed({
+            if (!restart) play.run()
+            else {
+                clearSamples()
+                handler.postDelayed(play, REPLAY, (460 / view.speed).toLong().coerceIn(250, 950))
+            }
+        }, REPLAY, delayMs)
+    }
+
+    /** Settings: what "only during events" / "always" means, without the page keeping the pill up. */
+    fun previewVisibility() {
+        handler.removeCallbacksAndMessages(REPLAY)
+        clearSamples()
+        if (prefs.showIdle || !stage) return
+        stage = false
+        preview(Preview.SILENT)
+        handler.postDelayed({ stage = true; render() }, REPLAY, 6000)
+    }
+
+    fun previewVolume() = sample {
+        volumeSample.setLevel(0.6f)
+        showCard(volumeSample, 2500)
+    }
+
+    /** Settings: a sample opened as if it was tapped. */
+    fun previewOpened(p: Preview, key: String) {
+        preview(p)
+        endPeek(key)
+        selectedKey = key
+        setExpanded(true)
+    }
+
+    fun previewHaptic() = haptic(long = true)
+
+    /** Settings: what a gesture does; things that would leave the page are only named. */
+    fun previewGesture(g: Gesture) = sample {
+        when (val a = prefs.gesture(g)) {
+            GestureAction.EXPAND -> {
+                Previews.run(this, Preview.MUSIC)
+                peek(PREVIEW_MUSIC, 3500, big = true)
+            }
+            GestureAction.QUICK_CONTROLS -> openControls()
+            GestureAction.SHORTCUTS -> openShortcuts()
+            else -> alert(AlertData(ctx.icon(R.drawable.ic_navigation), Palette.BLUE, a.title, g.title, AlertStyle.BANNER, 2500,
+                group = "preview_gesture"))
+        }
     }
 
     internal fun openControls() = openPanel(controlsCard)
-    internal fun openShortcuts() = openPanel(shortcutsCard)
+    internal fun openShortcuts() {
+        shortcutsCard.reload()
+        openPanel(shortcutsCard)
+    }
 
     companion object {
         private const val TAG = "Island"
@@ -1133,6 +1305,10 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         private const val MIN_SHOW_MS = 1200L
         /** While other alerts wait, the current one is cut to this. */
         private const val BUSY_MAX_MS = 2200L
+        /** How long an activity may be gone and still count as the same one. */
+        private const val COMEBACK_MS = 1500L
+        /** Calls and alarms. */
+        private const val URGENT = 95
         private const val STALE_PEEK_MS = 5000L
         private const val STALE_LOW_MS = 4000L
         private const val MAX_QUEUE = 6
@@ -1140,5 +1316,6 @@ class IslandController(private val service: AccessibilityService) : IslandView.L
         const val FACE_SCAN_MS = 6000L
         const val DEMO_KEY = "demo"
         const val PREVIEW_MUSIC = "preview_music"
+        private val REPLAY = Any()
     }
 }

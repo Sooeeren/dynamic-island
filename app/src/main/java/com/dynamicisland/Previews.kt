@@ -27,6 +27,25 @@ enum class Preview(val title: String) {
 /** Fake activities so every look can be tried without waiting for the real event. */
 internal object Previews {
 
+    /** Keys of the activities shown as samples, with the timer that ends each one. */
+    private val samples = LinkedHashMap<String, Runnable>()
+    val keys: Set<String> get() = samples.keys
+    private val chatIds = mutableSetOf<String>()
+    /** Token of multi-step previews. */
+    private val STEPS = Any()
+
+    fun clear(c: IslandController) {
+        c.handler.removeCallbacksAndMessages(STEPS)
+        samples.toMap().forEach { (key, timer) -> c.handler.removeCallbacks(timer); c.removeOngoing(key) }
+        samples.clear()
+        chatIds.toList().forEach { c.messages.remove(it) }
+        chatIds.clear()
+    }
+
+    private fun step(c: IslandController, ms: Long, block: () -> Unit) {
+        c.handler.postDelayed({ c.sample(block) }, STEPS, ms)
+    }
+
     fun run(c: IslandController, kind: Preview) {
         val ctx = c.ctx
         val now = SystemClock.elapsedRealtime()
@@ -38,10 +57,11 @@ internal object Previews {
                     accentFrom(art), null, null, key = IslandController.PREVIEW_MUSIC))
                 c.selectedKey = IslandController.PREVIEW_MUSIC
                 c.render()
+                if (c.holdSamples) c.peek(IslandController.PREVIEW_MUSIC, 3000, Feature.MUSIC)
                 removeLater(c, IslandController.PREVIEW_MUSIC, 15_000)
             }
             Preview.CHARGING -> {
-                c.setOngoing(IslandActivity.Charging(72, false, 47 * 60_000L, key = "preview_charging"))
+                c.setOngoing(IslandActivity.Charging(72, false, 47 * 60_000L, now - 25 * 60_000, 41, key = "preview_charging"))
                 c.peek("preview_charging", 3500, Feature.CHARGING)
                 removeLater(c, "preview_charging", 10_000)
             }
@@ -68,20 +88,17 @@ internal object Previews {
             Preview.SILENT -> c.alert(AlertData(ctx.icon(R.drawable.ic_bell_off), Palette.RED, "Silent",
                 durationMs = 2200, group = "ringer", level = AlertLevel.LOW), Feature.RINGER)
             Preview.DOWNLOAD -> {
-                var f = 0.05f
                 val key = "live:preview_download"
-                val tick = object : Runnable {
-                    override fun run() {
-                        if (f >= 1f) { c.removeOngoing(key); return }
-                        c.setOngoing(IslandActivity.Progress("Downloading update", "island-2.0.zip · 48 MB",
-                            ctx.appIcon(ctx.packageName), f, null, key))
-                        f += 0.04f
-                        c.handler.postDelayed(this, 300)
-                    }
+                c.handler.removeCallbacksAndMessages(STEPS)
+                fun tick(f: Float) {
+                    c.setOngoing(IslandActivity.Progress("Downloading update", "island-2.0.zip · 48 MB",
+                        ctx.appIcon(ctx.packageName), f, null, key))
+                    if (f < 1f || c.holdSamples) step(c, 300) { tick(if (f < 1f) (f + 0.04f).coerceAtMost(1f) else 0.05f) }
                 }
-                tick.run()
+                tick(0.05f)
                 c.selectedKey = key
                 c.render()
+                removeLater(c, key, 7700)
             }
             Preview.TIMER -> {
                 val key = "live:preview_timer"
@@ -93,7 +110,8 @@ internal object Previews {
             }
             Preview.NAVIGATION -> {
                 val key = "live:preview_nav"
-                c.setOngoing(IslandActivity.Navigation("200 m", "Turn right onto Main Street", null, null, key))
+                c.setOngoing(IslandActivity.Navigation("Turn right onto Main Street", "200 m", "Arrival 16:44 · 5 min", "200 m",
+                    ManeuverDrawable(Maneuver.RIGHT), true, 0.3f, listOf(IslandActivity.Action("End", null)), null, key))
                 c.peek(key, 3500, Feature.LIVE)
                 removeLater(c, key, 12_000)
             }
@@ -115,13 +133,13 @@ internal object Previews {
             Preview.UNLOCK -> c.showUnlock()
             Preview.FACE_SCAN -> {
                 c.showFaceScan()
-                c.handler.postDelayed({ c.showUnlock() }, 2600)
+                step(c, 2600) { c.showUnlock() }
             }
             Preview.PRIVACY -> {
                 // Alone it is its own small pill; next to music it shrinks to the dot.
                 c.setOngoing(IslandActivity.Privacy(camera = true, mic = false))
-                c.handler.postDelayed({ run(c, Preview.MUSIC) }, 2500)
-                c.handler.postDelayed({ c.setOngoing(IslandActivity.Privacy(camera = false, mic = true)) }, 6000)
+                step(c, 2500) { run(c, Preview.MUSIC) }
+                step(c, 6000) { if (c.has(KEY_PRIVACY)) c.setOngoing(IslandActivity.Privacy(camera = false, mic = true)) }
                 removeLater(c, KEY_PRIVACY, 11_000)
             }
             Preview.MESSAGES -> {
@@ -134,14 +152,14 @@ internal object Previews {
                     c.messages.add(Chat(id, ctx.packageName, chat.first, chat.second,
                         BitmapDrawable(ctx.resources, avatar(chat.first.first(), chat.third)),
                         open = { c.messages.remove(id) }, reply = { }))
-                    c.handler.postDelayed({ c.messages.remove(id) }, 20_000)
+                    chatIds += id
+                    if (!c.holdSamples) step(c, 20_000) { c.messages.remove(id) }
                 }
             }
             Preview.SELFIE -> {
-                // Settings call this on every change, so it stays up while you tweak it.
                 if (!c.has(PREVIEW_SELFIE)) c.setOngoing(IslandActivity.Selfie(key = PREVIEW_SELFIE))
-                c.handler.removeCallbacksAndMessages(SELFIE_TOKEN)
-                c.handler.postAtTime({ c.removeOngoing(PREVIEW_SELFIE) }, SELFIE_TOKEN, SystemClock.uptimeMillis() + 9000)
+                if (c.holdSamples) c.peek(PREVIEW_SELFIE, 2500, Feature.SELFIE)
+                removeLater(c, PREVIEW_SELFIE, 9000)
             }
             Preview.BRAINROT -> {
                 val key = "preview_brainrot"
@@ -154,7 +172,11 @@ internal object Previews {
                 c.render()
                 removeLater(c, key, 12_000)
             }
-            Preview.SHELF -> c.shelf.addClip(android.content.ClipData.newPlainText("Shelf", "https://example.com/an-interesting-article"))
+            // While settings hold their samples, don't fill the real shelf on every change.
+            Preview.SHELF -> if (c.holdSamples) {
+                c.setOngoing(IslandActivity.Shelf(1, "", key = "preview_shelf"))
+                removeLater(c, "preview_shelf", 10_000)
+            } else c.shelf.addClip(android.content.ClipData.newPlainText("Shelf", "https://example.com/an-interesting-article"))
             Preview.CONTROLS -> c.openControls()
             Preview.SHORTCUTS -> c.openShortcuts()
             Preview.BUSY -> {
@@ -162,9 +184,9 @@ internal object Previews {
                 run(c, Preview.MUSIC)
                 run(c, Preview.CHARGING)
                 notification(c, ctx.packageName, "Anna", "Are you free later?", reply = false, group = "busy1")
-                c.handler.postDelayed({
+                step(c, 700) {
                     notification(c, ctx.packageName, "Ben", "Call me when you can", reply = false, group = "busy2")
-                }, 700)
+                }
             }
         }
     }
@@ -192,6 +214,7 @@ internal object Previews {
             anim = rule.anim,
             accent = color,
             durationFactor = rule.duration?.factor,
+            effect = c.prefs.appEffect(pkg),
         ))
     }
 
@@ -234,9 +257,15 @@ internal object Previews {
     }
 
     private const val PREVIEW_SELFIE = "preview_selfie"
-    private val SELFIE_TOKEN = Any()
 
-    private fun removeLater(c: IslandController, key: String, ms: Long) = c.handler.postDelayed({ c.removeOngoing(key) }, ms)
+    /** Ends the sample after [ms], or keeps it in front until the settings page that holds it closes. */
+    private fun removeLater(c: IslandController, key: String, ms: Long) {
+        samples.remove(key)?.let(c.handler::removeCallbacks)
+        val timer = Runnable { samples.remove(key); c.removeOngoing(key) }
+        samples[key] = timer
+        if (!c.holdSamples) c.handler.postDelayed(timer, ms)
+        else if (key != KEY_PRIVACY) { c.selectedKey = key; c.render() }
+    }
 
     /** A round contact picture with an initial, like messaging apps use. */
     private fun avatar(letter: Char, color: Int): Bitmap {

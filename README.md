@@ -49,7 +49,7 @@ back into a small pill while it runs, and gets out of the way when nothing is ha
   seeking. Optionally the bars follow the real audio.
 - **Calls**: answer or decline from the island, then a live call timer. Meetings in Zoom, Teams,
   Meet or Discord show up too.
-- **Charging** with battery level and time to full, **hotspot**, **flashlight**, **alarms** with
+- **Charging** with battery level, time to full and live statistics (watts, volts, temperature …), **hotspot**, **flashlight**, **alarms** with
   snooze and dismiss, **timers and stopwatches**, **screen and voice recording**.
 - **Downloads and progress**: uploads, builds, video renders, 3D prints, EV charging and Quick Share
   transfers, with a progress ring.
@@ -96,6 +96,7 @@ matters for the small island: minutes, a score, heart rate, kW or a gate.
   lock and quick settings.
 - **Reply to messages** without leaving your app.
 - **App shortcuts**: up to six apps, one tap away.
+- **Quick access icons** (optional): an app left and right of the camera while nothing else is showing.
 - **Shelf**: drag text or links onto the island to keep them, paste your clipboard, then copy, share
   or drag them out again.
 - **Two at once**: a second activity waits in a bubble; tap it or swipe sideways to switch.

@@ -263,6 +263,10 @@ class Prefs(context: Context) {
     var realWaveform: Boolean
         get() = bool("real_wave", false)
         set(v) = putBool("real_wave", v)
+    /** Wattage, voltage … in the opened charging card. */
+    var chargeStats: Boolean
+        get() = bool(KEY_CHARGE_STATS, true)
+        set(v) = putBool(KEY_CHARGE_STATS, v)
     /** How new activities appear. Off by default: the island's own morph is enough for most people. */
     var entrance: Entrance
         get() = enum("entrance", Entrance.NONE)
@@ -388,6 +392,18 @@ class Prefs(context: Context) {
     fun gesture(g: Gesture): GestureAction = enum(g.key, g.default)
     fun setGesture(g: Gesture, a: GestureAction) = putEnum(g.key, a)
 
+    /** App icons beside the camera while nothing is happening. */
+    var quickOn: Boolean
+        get() = bool("quick_on", false)
+        set(v) = putBool("quick_on", v)
+    /** Package name, or empty for none. */
+    var quickLeft: String
+        get() = sp.getString("quick_left", "")!!
+        set(v) = sp.edit().putString("quick_left", v).apply()
+    var quickRight: String
+        get() = sp.getString("quick_right", "")!!
+        set(v) = sp.edit().putString("quick_right", v).apply()
+
     /** Package names for the shortcuts card, in order (max 6). */
     var shortcuts: List<String>
         get() = sp.getString(KEY_SHORTCUTS, "")!!.split(',').filter { it.isNotBlank() }
@@ -474,11 +490,13 @@ class Prefs(context: Context) {
 
     companion object {
         const val MAX_SHORTCUTS = 6
+        const val KEY_CHARGE_STATS = "charge_stats"
         const val KEY_TIMER_APPS = "timer_apps"
         const val KEY_STYLE = "style"
         const val KEY_ANIM_SPEED = "anim_speed"
         const val KEY_SHORTCUTS = "shortcuts"
         const val FEATURE_PREFIX = "f_"
+        const val QUICK_PREFIX = "quick_"
         const val KEY_SHOW_IDLE = "show_idle"
         const val KEY_HIDE_FULLSCREEN = "hide_fullscreen"
         const val KEY_OFFSET_X = "offset_x"

@@ -41,6 +41,7 @@ These decide most design questions:
 | `ui/IslandView.kt` | Draws and animates the pill (5 animation styles), the bubble, alert effects, entrance animations, clipping, touch / gestures |
 | `ui/Cards.kt`, `ui/MoreCards.kt` | One `Card` per activity: compact views left/right of the camera and an expanded body (music, charging, call, alert, quick controls, shortcuts, progress, timer, navigation, …) |
 | `Live.kt` | Smart notifications: `LiveKind`, `LiveClassifier` (package list + keywords + category), metric extraction, `SmartNotifications`, `LiveCard` |
+| `Navigation.kt` | Turn-by-turn: `NavText` (distance / instruction / arrival from any app's texts), `NavigationNotifications` (runs before the smart types, one activity per app), white or drawn arrows, `NavigationCard` |
 | `Extras.kt` | Shelf (drag & drop, clipboard), unlock and face scan animations, Bluetooth, real audio waveform (`Waveform`) |
 | `Selfie.kt` | Front camera buddy: `SelfieCard` and `BuddyView` (animated emoji, text, arrow, sparkles, hearts drawn from the clock). `PrivacySource` decides front vs back camera |
 | `Brainrot.kt` | Brainrot timer: `BrainrotSource` (which chosen app is in front, from window events), `BrainrotStats` (today only, `brainrot` prefs file, excluded from backups), `BrainrotCard` |
@@ -61,6 +62,12 @@ follows it, and forwards touches and drags to `IslandView`. Don't merge them bac
 window: the window position and the new frame reach the screen at different times, which makes the
 island jump sideways.
 
+### Several activities at once
+
+One activity holds the main island (`mainKey`) until it ends or something more important *starts*; updates never swap
+it, the next one goes to the bubble, and a less important newcomer doesn't pop open over it. Use `removeSoon` for things
+that may come straight back (replaced notifications, the gap between songs) and peek only when `setOngoing` returned true.
+
 ### Adding things
 
 - **A new built-in activity**: add a `Feature`, an `IslandActivity` subclass, a `Card`, a source,
@@ -69,6 +76,9 @@ island jump sideways.
 - **A new notification type**: add a `LiveKind` (icon, colour, feature, priority), teach
   `LiveClassifier` its packages and words, and add an example to `Previews.kind`.
 - Every new setting goes through `Prefs` and shows up in the settings app with a sensible default.
+- Every setting must be **seen when it changes**: `MainActivity.showChange` gets every preference change and replays a
+  sample on the bright stage at the top of the page (`IslandController.setStage` / `replay`). Add new keys there if the
+  page's own sample doesn't show them.
 
 ## How to work
 
@@ -115,3 +125,8 @@ Add a line when you work on this project (name, what you did, date).
   camera is on), and "Test it" buttons that no longer use a stale controller (2026-11-29).
 - **Claude** (Anthropic): brainrot timer (counts time in chosen apps, off by default), and the face scan
   shows "Unlocked" as soon as the device is unlocked instead of waiting for USER_PRESENT (2026-11-30).
+- **Claude** (Anthropic): navigation redesign (Google Maps Live Updates, arrows, distance, route), a live preview
+  stage on the settings pages that shows every change, per-app effects for notifications (2026-11-30).
+- **Claude** (Anthropic): optional quick access app icons left and right of the camera (2026-11-30).
+- **Claude** (Anthropic): charging statistics in the opened charging card (2026-11-30).
+- **Claude** (Anthropic): steady multi-activity handling (no more jumping between two) (2026-11-30).

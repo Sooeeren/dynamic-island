@@ -113,6 +113,9 @@ object LiveClassifier {
         "com.blackmagicdesign" to LiveKind.RENDER, "com.vimage" to LiveKind.RENDER,
     )
 
+    /** Whether [pkg] is an app whose notifications have their own type. */
+    fun knows(pkg: String) = PACKAGES.any { pkg.startsWith(it.first) }
+
     /** Kinds that may pop up as a one-off alert even when they are not ongoing. */
     val ALERT_KINDS = setOf(LiveKind.DELIVERY, LiveKind.RIDE, LiveKind.FLIGHT, LiveKind.TRANSIT, LiveKind.PARK,
         LiveKind.SPORTS, LiveKind.HOME, LiveKind.DOORBELL)
@@ -133,7 +136,7 @@ object LiveClassifier {
             hasProgress && has("quick share", "nearby share", "teilen in der nähe") -> LiveKind.SHARE
             ongoing && has("screen record", "bildschirmaufnahme", "recording", "aufnahme läuft", "rec ") -> LiveKind.RECORDING
             ongoing && category == Notification.CATEGORY_CALL -> LiveKind.MEETING
-            has("boarding", "gate change", "gate ", "your flight", "flight ", "dein flug", "abflug", "departure gate") -> LiveKind.FLIGHT
+            GATE_WORD.containsMatchIn(s) || has("boarding", "your flight", "flight ", "dein flug", "abflug", "departure gate") -> LiveKind.FLIGHT
             has("next stop", "nächster halt", "platform", "gleis", "train arrives", "bus arrives") -> LiveKind.TRANSIT
             has("out for delivery", "your order", "deine bestellung", "lieferung", "courier", "kurier", "zugestellt", "wird geliefert") -> LiveKind.DELIVERY
             has("your driver", "pickup", "pick-up", "dein fahrer", "your ride", "driver is arriving") -> LiveKind.RIDE
@@ -153,6 +156,7 @@ object LiveClassifier {
     private val BPM = Regex("(\\d{2,3})\\s*bpm", RegexOption.IGNORE_CASE)
     private val KM = Regex("(\\d+(?:[.,]\\d+)?)\\s*km\\b", RegexOption.IGNORE_CASE)
     private val KW = Regex("(\\d+(?:[.,]\\d+)?)\\s*kW\\b")
+    private val GATE_WORD = Regex("(?<![a-z])gate ") // not "navigate to"
     private val GATE = Regex("gate\\s*([A-Z]?\\d{1,3}[A-Z]?)", RegexOption.IGNORE_CASE)
     private val TIME = Regex("\\b([01]?\\d|2[0-3]):[0-5]\\d\\b")
     private val PERCENT = Regex("(\\d{1,3})\\s*%")
@@ -177,7 +181,8 @@ object LiveClassifier {
  */
 class SmartNotifications(private val c: IslandController) {
     private val ctx = c.ctx
-    private val keys = mutableSetOf<String>()
+    /** What each notification shown was recognised as. */
+    private val kinds = HashMap<String, LiveKind>()
 
     private fun key(sbn: StatusBarNotification) = "smart:" + sbn.key
 
@@ -195,19 +200,22 @@ class SmartNotifications(private val c: IslandController) {
         val progress = ex.getInt(Notification.EXTRA_PROGRESS, 0)
         val indeterminate = ex.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
         val hasProgress = (max > 0 && progress < max) || indeterminate
-        val promoted = ex.getBoolean("android.requestPromotedOngoing") || (n.flags and FLAG_PROMOTED_ONGOING) != 0
+        val promoted = isPromoted(n)
         val ongoing = sbn.isOngoing
 
-        val kind = LiveClassifier.classify(sbn.packageName, title, text, n.category, ongoing, hasProgress,
+        val recognised = LiveClassifier.classify(sbn.packageName, title, text, n.category, ongoing, hasProgress,
             n.fullScreenIntent != null, promoted)
+        // One update worded differently doesn't make it something else.
+        val before = kinds[key].takeIf { ongoing || hasProgress || promoted }
+        val kind = if (before != null && before != LiveKind.UPDATE) before else recognised ?: before
         if (kind == null || !c.prefs.kindOn(kind)) {
-            if (keys.remove(key)) c.removeOngoing(key)
+            drop(sbn)
             return false
         }
 
         val live = ongoing || hasProgress || promoted || kind == LiveKind.ALARM
         if (!live) {
-            if (keys.remove(key)) c.removeOngoing(key)
+            drop(sbn)
             if (kind !in LiveClassifier.ALERT_KINDS) return false
             alertFor(sbn, kind, title, text)
             return true
@@ -228,23 +236,28 @@ class SmartNotifications(private val c: IslandController) {
             packageName = sbn.packageName,
             key = key,
         )
-        val isNew = keys.add(key)
-        c.setOngoing(activity)
-        if (isNew) {
+        kinds[key] = kind
+        if (c.setOngoing(activity)) {
             val level = if (kind == LiveKind.ALARM) AlertLevel.HIGH else AlertLevel.PEEK
             c.peek(key, if (kind == LiveKind.ALARM) 60_000 else 3500, null, level, big = c.prefs.kindSize(kind) == IslandSize.BIG)
         }
         return true
     }
 
+    /** The notification went away (some apps replace theirs instead of updating it). */
     fun onRemoved(sbn: StatusBarNotification) {
-        val key = key(sbn)
-        if (keys.remove(key)) c.removeOngoing(key)
+        val kind = kinds.remove(key(sbn)) ?: return
+        if (kind == LiveKind.ALARM) c.removeOngoing(key(sbn)) else c.removeSoon(key(sbn))
+    }
+
+    /** It is shown as something else now. */
+    fun drop(sbn: StatusBarNotification) {
+        if (kinds.remove(key(sbn)) != null) c.removeOngoing(key(sbn))
     }
 
     fun clear() {
-        keys.toList().forEach(c::removeOngoing)
-        keys.clear()
+        kinds.keys.toList().forEach(c::removeOngoing)
+        kinds.clear()
     }
 
     private fun alertFor(sbn: StatusBarNotification, kind: LiveKind, title: String, text: String) {
@@ -278,6 +291,9 @@ class SmartNotifications(private val c: IslandController) {
     companion object {
         /** Android 16 "promoted ongoing" (Live Updates) flag; constant value from the platform. */
         private const val FLAG_PROMOTED_ONGOING = 0x00040000
+
+        fun isPromoted(n: Notification) =
+            n.extras.getBoolean("android.requestPromotedOngoing") || (n.flags and FLAG_PROMOTED_ONGOING) != 0
     }
 }
 

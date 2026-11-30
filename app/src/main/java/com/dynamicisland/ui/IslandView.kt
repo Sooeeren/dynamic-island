@@ -75,6 +75,8 @@ class IslandView(context: Context) : ViewGroup(context) {
     interface Listener {
         fun onWindowBounds(bounds: Rect)
         fun onTap()
+        /** A tap at screen position [x], before anything else; true if that spot had its own action. */
+        fun onTapAt(x: Float): Boolean
         fun onDoubleTap()
         fun onLongPress()
         fun onSwipe(direction: Int)
@@ -174,16 +176,19 @@ class IslandView(context: Context) : ViewGroup(context) {
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
+        /** The last tap already did something, so it must not count as a (double) tap on the island too. */
+        private var handled = false
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (!doubleTapEnabled) listener?.onTap()
+            handled = listener?.onTapAt(e.rawX) == true
+            if (!handled && !doubleTapEnabled) listener?.onTap()
             return true
         }
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (doubleTapEnabled) listener?.onTap()
+            if (!handled && doubleTapEnabled) listener?.onTap()
             return true
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (!doubleTapEnabled) return false
+            if (handled || !doubleTapEnabled) return false
             listener?.onDoubleTap()
             return true
         }

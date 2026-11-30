@@ -3,8 +3,11 @@ package com.dynamicisland.ui
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.BatteryManager
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -18,7 +21,11 @@ import com.dynamicisland.AlertData
 import com.dynamicisland.AlertStyle
 import com.dynamicisland.IslandActivity
 import com.dynamicisland.IslandController
+import com.dynamicisland.KEY_CHARGING
 import com.dynamicisland.R
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * How one activity looks in the island: a compact pair of views flanking the camera,
@@ -29,6 +36,11 @@ abstract class Card(protected val ctx: Context) {
     open val compactSideDp: Float get() = 44f
     /** Height of the expanded body (not counting the band around the camera). */
     open val expandedHeightDp: Float get() = 60f
+
+    /** Opened by the user, not just popped up for a moment: a card may show more then. */
+    open var detailed = false
+    /** How long the opened card stays without being touched. */
+    open val stayMs: Long get() = 8000
 
     abstract val compactLeft: View
     abstract val compactRight: View
@@ -223,9 +235,10 @@ class MusicCard(ctx: Context, private val ctl: IslandController) : Card(ctx) {
     }
 }
 
-class ChargingCard(ctx: Context) : Card(ctx) {
+class ChargingCard(ctx: Context, private val ctl: IslandController) : Card(ctx) {
     override val compactSideDp get() = 42f
-    override val expandedHeightDp get() = 56f
+    override val expandedHeightDp get() = if (showStats) 56f + 8f + 52f * ((stats.count + 2) / 3) else 56f
+    override val stayMs get() = if (showStats) 30_000L else super.stayMs
 
     private val bolt = leading(iconView(R.drawable.ic_bolt, Palette.GREEN), 18, 18)
     private val pct = trailing(ctx.text(13f, Palette.GREEN, 600), WRAP, WRAP)
@@ -237,14 +250,29 @@ class ChargingCard(ctx: Context) : Card(ctx) {
     private val bigPct = ctx.text(26f, Palette.GREEN, 600)
     private val battery = BatteryView(ctx)
 
-    override val expanded: View = row().apply {
-        addView(column(title, subtitle), lp(0, WRAP, 1f, end = 8))
-        addView(bigPct, lp(WRAP, WRAP, end = 10))
-        addView(battery, lp(46, 22))
+    private val stats = ChargeStatsView(ctx)
+    private val showStats get() = detailed && ctl.prefs.chargeStats
+
+    override var detailed = false
+        set(v) {
+            field = v
+            stats.visibility = if (showStats) View.VISIBLE else View.GONE
+            if (showStats) stats.refresh()
+        }
+
+    override val expanded: View = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(row().apply {
+            addView(column(title, subtitle), lp(0, WRAP, 1f, end = 8))
+            addView(bigPct, lp(WRAP, WRAP, end = 10))
+            addView(battery, lp(46, 22))
+        }, lp(MATCH, 56))
+        addView(stats.apply { visibility = View.GONE }, lp(MATCH, WRAP, top = 8))
     }
 
     override fun bind(a: IslandActivity) {
         val c = a as IslandActivity.Charging
+        stats.charging = c
         val color = if (c.level <= 20 && !c.full) Palette.YELLOW else accent(Palette.GREEN)
         lastColor = color
         pct.text = "${c.level}%"
@@ -272,6 +300,119 @@ class ChargingCard(ctx: Context) : Card(ctx) {
     }
 
     override fun open() = ctx.startSafely(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
+}
+
+/** Tiles with what the battery reports right now. Only refreshes while it is on screen. */
+private class ChargeStatsView(context: Context) : LinearLayout(context) {
+    var charging: IslandActivity.Charging? = null
+    /** Number of tiles; what the phone doesn't report has none. */
+    var count = 0
+        private set
+
+    private val bm = context.getSystemService(BatteryManager::class.java)
+    private val values = ArrayList<TextView>()
+    private var labels = emptyList<String>()
+    private var watts: Float? = null
+    private var peak = 0f
+    private val tick = object : Runnable {
+        override fun run() {
+            if (visibility == VISIBLE) refresh()
+            postDelayed(this, 1000)
+        }
+    }
+
+    init { orientation = VERTICAL }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); removeCallbacks(tick); postDelayed(tick, 1000) }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(tick); watts = null }
+
+    fun refresh() {
+        val list = read()
+        if (list.map { it.first } != labels) build(list.map { it.first })
+        list.forEachIndexed { i, (_, v) -> if (values[i].text.toString() != v) values[i].text = v }
+    }
+
+    private fun build(names: List<String>) {
+        labels = names
+        count = names.size
+        values.clear()
+        removeAllViews()
+        names.chunked(3).forEachIndexed { r, chunk ->
+            addView(LinearLayout(context).apply {
+                for (i in 0 until 3) addView(chunk.getOrNull(i)?.let(::tile) ?: View(context),
+                    LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { if (i > 0) marginStart = context.dpi(6) })
+            }, LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(46)).apply { if (r > 0) topMargin = context.dpi(6) })
+        }
+    }
+
+    private fun tile(label: String) = LinearLayout(context).apply {
+        orientation = VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(0x1AFFFFFF, context.dp(12))
+        setPadding(context.dpi(11), 0, context.dpi(6), 0)
+        addView(context.text(11f, Palette.SECONDARY).apply { text = label })
+        val v = context.text(15f, Palette.WHITE, 600).apply { fontFeatureSettings = "tnum" }
+        values += v
+        addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dpi(2) })
+    }
+
+    private fun read(): List<Pair<String, String>> {
+        val c = charging ?: return emptyList()
+        // Previews show a typical fast charger instead of this phone's (maybe unplugged) battery.
+        val sample = c.key != KEY_CHARGING
+        val i = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        fun extra(name: String) = i?.getIntExtra(name, -1) ?: -1
+        val volts = if (sample) 4.31f else extra(BatteryManager.EXTRA_VOLTAGE).takeIf { it > 0 }
+            ?.let { if (it > 1000) it / 1000f else it.toFloat() } // a few phones report whole volts
+        val amps = if (sample) 5.4f else amps(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW), c.full)
+        val temp = if (sample) 31.5f else extra(BatteryManager.EXTRA_TEMPERATURE).takeIf { it > 0 }?.let { it / 10f }
+        if (volts != null && amps != null) {
+            // The current jumps around from one reading to the next.
+            val w = volts * amps
+            val smooth = watts?.let { it + (w - it) * 0.4f } ?: w
+            watts = smooth
+            peak = max(peak, smooth)
+        }
+        val out = ArrayList<Pair<String, String>>()
+        watts?.let { out += "Power" to "%.1f W".format(it) }
+        volts?.let { out += "Voltage" to "%.2f V".format(it) }
+        amps?.let { out += "Current" to if (it < 1f) "${(it * 1000).roundToInt()} mA" else "%.2f A".format(it) }
+        temp?.let { out += "Temperature" to "%.1f °C".format(it) }
+        out += "Charger" to when (if (sample) BatteryManager.BATTERY_PLUGGED_AC else extra(BatteryManager.EXTRA_PLUGGED)) {
+            BatteryManager.BATTERY_PLUGGED_AC -> "Adapter"
+            BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+            BatteryManager.BATTERY_PLUGGED_DOCK -> "Dock"
+            else -> "Connected"
+        }
+        val health = when (if (sample) BatteryManager.BATTERY_HEALTH_GOOD else extra(BatteryManager.EXTRA_HEALTH)) {
+            BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+            BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Too hot"
+            BatteryManager.BATTERY_HEALTH_COLD -> "Too cold"
+            BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Overvoltage"
+            BatteryManager.BATTERY_HEALTH_DEAD, BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "Faulty"
+            else -> null
+        }
+        val cycles = if (!sample && Build.VERSION.SDK_INT >= 34) extra(BatteryManager.EXTRA_CYCLE_COUNT) else -1
+        // Nothing wrong? Then the cycle count says more.
+        if (cycles > 0 && (health == null || health == "Good")) out += "Cycles" to cycles.toString()
+        else health?.let { out += "Health" to it }
+        if (watts != null) out += "Peak" to "%.1f W".format(peak)
+        c.since?.let {
+            val min = (SystemClock.elapsedRealtime() - it) / 60_000
+            out += "Charged" to "+${(c.level - c.startLevel).coerceAtLeast(0)}%"
+            out += "Plugged in" to if (min >= 60) "${min / 60} h ${min % 60} m" else "$min min"
+        }
+        return out
+    }
+
+    /** Documented as µA, but some phones report mA; the sign also differs, so only the size counts. */
+    private fun amps(raw: Int, full: Boolean): Float? {
+        if (raw == Int.MIN_VALUE) return null
+        if (raw == 0) return if (full) 0f else null
+        val v = abs(raw.toFloat())
+        return if (v >= 100 && v < 10_000 && !full) v / 1000f else v / 1_000_000f
+    }
 }
 
 class HotspotCard(ctx: Context) : Card(ctx) {

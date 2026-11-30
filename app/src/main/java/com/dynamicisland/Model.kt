@@ -59,6 +59,9 @@ sealed class IslandActivity {
         val level: Int,
         val full: Boolean,
         val timeToFullMs: Long,
+        /** elapsedRealtime and level when the charger was plugged in; null if that was before the island started. */
+        val since: Long? = null,
+        val startLevel: Int = level,
         override val key: String = KEY_CHARGING,
     ) : IslandActivity() {
         override val priority get() = 40
@@ -102,9 +105,18 @@ sealed class IslandActivity {
     /** Turn-by-turn navigation (Google Maps, Waze, ...). */
     data class Navigation(
         val instruction: String,
+        /** Distance to the next turn, if the app says it. */
+        val distance: String?,
         val detail: String,
-        /** Usually the manoeuvre arrow. */
+        /** Short value for the small island: distance, else arrival time. */
+        val value: String?,
+        /** The manoeuvre arrow. */
         val icon: Drawable?,
+        /** [icon] is a plain white symbol (not a coloured picture), so it may be recoloured. */
+        val glyph: Boolean,
+        /** How much of the route is done, 0..1. */
+        val fraction: Float?,
+        val actions: List<Action>,
         val contentIntent: PendingIntent?,
         override val key: String,
     ) : IslandActivity() {

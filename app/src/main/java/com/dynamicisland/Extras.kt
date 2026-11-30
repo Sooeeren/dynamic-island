@@ -111,7 +111,7 @@ class ShelfCard(ctx: Context, private val c: IslandController) : Card(ctx) {
     override fun bind(a: IslandActivity) {
         val color = accent(0xFF63E6E2.toInt())
         (compactLeft as ImageView).setImageDrawable(ctx.icon(R.drawable.ic_inbox, color))
-        count.text = shelf.items.size.toString()
+        count.text = maxOf(shelf.items.size, (a as IslandActivity.Shelf).count).toString()
         count.setTextColor(color)
         list.removeAllViews()
         if (shelf.items.isEmpty()) {

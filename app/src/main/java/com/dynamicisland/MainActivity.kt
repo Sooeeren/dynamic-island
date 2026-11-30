@@ -1,11 +1,15 @@
 package com.dynamicisland
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,10 +32,10 @@ import com.dynamicisland.settings.Ui
 import com.dynamicisland.settings.Ui.Companion.MATCH
 import com.dynamicisland.settings.Ui.Companion.WRAP
 import com.dynamicisland.ui.Palette
+import com.dynamicisland.ui.appLabel
 import com.dynamicisland.ui.dp
 import com.dynamicisland.ui.dpi
 import com.dynamicisland.ui.icon
-import com.dynamicisland.ui.oval
 import com.dynamicisland.ui.rounded
 import com.dynamicisland.ui.text
 
@@ -54,6 +58,7 @@ class MainActivity : Activity() {
         data object Gestures : Page
         data object Shortcuts : Page
         data object TimerApps : Page
+        data class QuickApp(val left: Boolean) : Page
         data object Try : Page
         data object Updates : Page
     }
@@ -61,6 +66,15 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var ui: Ui
     private lateinit var frame: FrameLayout
+    private lateinit var stageView: FrameLayout
+    private lateinit var stageLabel: TextView
+    private var stageAnim: ValueAnimator? = null
+    /** The page whose sample is on stage, and what was last played there. */
+    private var stagePage: Page? = null
+    private var lastSample: Any? = null
+    /** The service may restart (with a new controller) while a page is open. */
+    private var stageOwner: IslandController? = null
+    private var selectDemo: ((Int) -> Unit)? = null
     private val stack = ArrayList<Page>()
     private var padTop = 0
     private var padBottom = 0
@@ -74,14 +88,28 @@ class MainActivity : Activity() {
         prefs = Prefs(this)
         ui = Ui(this)
         window.isNavigationBarContrastEnforced = false
-        frame = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
-        frame.setOnApplyWindowInsetsListener { _, insets ->
+        frame = FrameLayout(this)
+        stageLabel = text(12f, 0xCCFFFFFF.toInt(), 600).apply { gravity = Gravity.CENTER }
+        stageView = FrameLayout(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, STAGE_COLORS).apply {
+                val r = dp(28)
+                cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+            }
+            addView(stageLabel, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { bottomMargin = dpi(12) })
+        }
+        val root = ui.column().apply {
+            setBackgroundColor(Ui.BG)
+            addView(stageView, LinearLayout.LayoutParams(MATCH, 0))
+            addView(frame, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        }
+        root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             padTop = bars.top; padBottom = bars.bottom
             (frame.getChildAt(0) as? ScrollView)?.getChildAt(0)?.let { applyPadding(it) }
+            sizeStage(stack.last(), animate = false)
             insets
         }
-        setContentView(frame)
+        setContentView(root)
         stack += Page.Home
         render(animate = false)
         handleIntent(intent)
@@ -103,12 +131,14 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Updater.addListener(onUpdateState)
+        prefs.sp.registerOnSharedPreferenceChangeListener(onSetting)
         render(animate = false) // permission states may have changed
     }
 
     override fun onPause() {
         super.onPause()
         Updater.removeListener(onUpdateState)
+        prefs.sp.unregisterOnSharedPreferenceChangeListener(onSetting)
     }
 
     private val onUpdateState: () -> Unit = {
@@ -117,7 +147,10 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        stagePage = null
+        stageOwner = null
         controller?.setDemo(null)
+        controller?.setStage(on = false, hold = false)
     }
 
     // ---- navigation -------------------------------------------------------------------------
@@ -152,7 +185,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun applyPadding(v: View) = v.setPadding(dpi(20), padTop + dpi(12), dpi(20), padBottom + dpi(32))
+    private fun applyPadding(v: View) = v.setPadding(dpi(20), dpi(16), dpi(20), padBottom + dpi(32))
 
     private fun render(animate: Boolean, forward: Boolean = true) {
         val page = stack.last()
@@ -180,8 +213,147 @@ class MainActivity : Activity() {
             }
         }
         updateBackCallback()
-        controller?.setDemo(if (page == Page.Size) demo else null)
+        sizeStage(page, animate)
+        enterStage(page)
     }
+
+    // ---- live preview -----------------------------------------------------------------------
+
+    /** Room below the status bar for the island: a bright strip everywhere, more where things are customized. */
+    private fun stageRoom(page: Page): Int = when {
+        resources.configuration.orientation != Configuration.ORIENTATION_PORTRAIT -> STRIP
+        page == Page.Home -> 76
+        page is Page.Activity && page.f == Feature.CHARGING -> 246
+        page is Page.Activity -> if (page.f in setOf(Feature.MUSIC, Feature.LIVE, Feature.MESSAGES)) 168 else 120
+        page is Page.Kind || page is Page.App || page is Page.QuickApp -> 120
+        page in setOf(Page.Size, Page.Look, Page.Try, Page.Gestures, Page.Shortcuts, Page.TimerApps) -> 120
+        else -> STRIP
+    }
+
+    private fun sizeStage(page: Page, animate: Boolean) {
+        val room = stageRoom(page)
+        val to = padTop + dpi(room)
+        val lp = stageView.layoutParams
+        stageAnim?.cancel()
+        stageLabel.visibility = if (room == STRIP) View.GONE else View.VISIBLE
+        stageLabel.text = if (controller != null) (if (page == Page.Home) "Your island" else "Live preview") else "Turn on the accessibility service to see changes here"
+        if (lp.height == to) return
+        if (!animate) {
+            lp.height = to
+            stageView.requestLayout()
+            return
+        }
+        stageAnim = ValueAnimator.ofInt(lp.height, to).apply {
+            duration = 220
+            addUpdateListener { lp.height = it.animatedValue as Int; stageView.requestLayout() }
+            start()
+        }
+    }
+
+    /** Shows the page's sample when the page opens; refreshing the same page leaves it alone. */
+    private fun enterStage(page: Page) {
+        val ctl = controller ?: return
+        ctl.setDemo(when {
+            page == Page.Size -> demo
+            prefs.quickOn && (page == Page.Shortcuts || page is Page.QuickApp) -> IslandController.Demo.QUICK
+            else -> null
+        })
+        if (stagePage == page && stageOwner === ctl) return
+        stagePage = page
+        stageOwner = ctl
+        lastSample = null
+        val on = stageRoom(page) != STRIP
+        ctl.setStage(on, hold = on && page != Page.Try && page != Page.Home)
+        if (page == Page.Look) play(Preview.MUSIC) else playPage(page, restart = false)
+    }
+
+    private fun play(p: Preview, restart: Boolean = false, entrance: Entrance? = null, delayMs: Long = 40, also: () -> Unit = {}) {
+        val ctl = controller ?: return
+        val again = restart || (lastSample != null && lastSample != p)
+        lastSample = p
+        ctl.replay(again, entrance, delayMs) { ctl.preview(p); also() }
+    }
+
+    /** The sample of an activity / type / app page. [always] shows it even while it is switched off (its look is being changed). */
+    private fun playPage(page: Page, restart: Boolean, always: Boolean = false) {
+        val ctl = controller ?: return
+        val on: Boolean
+        val run: () -> Unit
+        when (page) {
+            is Page.Activity -> { on = prefs.enabled(page.f); run = testFor(page.f) ?: return }
+            is Page.Kind -> { on = prefs.kindOn(page.k); run = { ctl.previewKind(page.k) } }
+            is Page.App -> { on = prefs.appRule(page.pkg).show != TriState.OFF; run = { appSample(ctl, page.pkg) } }
+            Page.TimerApps -> { on = true; run = { ctl.preview(Preview.BRAINROT) } }
+            else -> return
+        }
+        val show = on || always
+        val again = restart || !show || (lastSample != null && lastSample != page)
+        lastSample = page
+        ctl.replay(again) { if (show) run() }
+    }
+
+    private fun appSample(ctl: IslandController, pkg: String) {
+        val label = appLabel(pkg) ?: pkg
+        ctl.sample { Previews.notification(ctl, pkg, label, "This is how $label looks in the island", reply = true, group = "test_$pkg") }
+    }
+
+    /** Every setting goes through here, so whatever changes is shown in the island right away. */
+    private val onSetting = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key != null) showChange(key) }
+
+    private fun showChange(key: String) {
+        val ctl = controller ?: return
+        if (ctl !== stageOwner) { enterStage(stack.last()); return }
+        when (val page = stack.last()) {
+            Page.Size -> {
+                // Show the form of the island this slider changes.
+                val d = when (key) {
+                    Prefs.KEY_IDLE_EXTRA -> IslandController.Demo.IDLE
+                    "compact_scale" -> IslandController.Demo.SMALL
+                    "expanded_width", "expanded_radius" -> IslandController.Demo.BIG
+                    else -> demo
+                }
+                if (d != demo) { demo = d; selectDemo?.invoke(d.ordinal); ctl.setDemo(d) }
+            }
+            Page.Look -> when (key) {
+                "effect", "anim_style", "alert_duration" -> play(Preview.NOTIFICATION, restart = true)
+                Prefs.KEY_ANIM_SPEED -> play(Preview.NOTIFICATION, restart = true, delayMs = 250)
+                "effect_all" -> play(Preview.SILENT, restart = true)
+                "entrance" -> play(Preview.MUSIC, restart = true, entrance = prefs.entrance)
+                "accent" -> play(Preview.DOWNLOAD) { ctl.peek("live:preview_download", 4000, big = true) }
+                "split" -> play(Preview.MUSIC, restart = true) { ctl.preview(Preview.TIMER) }
+                Prefs.KEY_SHOW_IDLE -> { lastSample = null; ctl.previewVisibility() }
+                "haptics" -> ctl.previewHaptic()
+                Prefs.KEY_HIDE_FULLSCREEN -> Unit // nothing to see outside fullscreen apps
+                else -> play(Preview.MUSIC)
+            }
+            is Page.App -> when {
+                !key.startsWith("app.${page.pkg}.") -> Unit
+                key.endsWith(".fly") -> play(Preview.MUSIC, restart = true, entrance = prefs.appEntrance(page.pkg) ?: prefs.entrance)
+                key.endsWith(".music") ->
+                    if (prefs.appRule(page.pkg).music) play(Preview.MUSIC) else { lastSample = null; ctl.clearSamples() }
+                else -> playPage(page, needsRestart(key), always = !isSwitch(key))
+            }
+            is Page.Activity, is Page.Kind, Page.TimerApps -> if (key == Prefs.KEY_CHARGE_STATS) showStats(ctl) else playPage(page, needsRestart(key), always = !isSwitch(key))
+            Page.Shortcuts, is Page.QuickApp -> when {
+                key == Prefs.KEY_SHORTCUTS -> ctl.replay(restart = false) { ctl.openShortcuts() }
+                key.startsWith(Prefs.QUICK_PREFIX) -> {
+                    ctl.clearSamples() // a shortcuts panel still open would cover the icons
+                    ctl.setDemo(if (prefs.quickOn) IslandController.Demo.QUICK else null)
+                }
+            }
+            Page.Gestures -> Gesture.entries.firstOrNull { it.key == key }?.let { g -> ctl.replay(restart = true) { ctl.previewGesture(g) } }
+            else -> Unit
+        }
+    }
+
+    private fun showStats(ctl: IslandController) =
+        ctl.replay(restart = true) { ctl.previewOpened(Preview.CHARGING, "preview_charging") }
+
+    private fun isSwitch(key: String) = key.startsWith(Prefs.FEATURE_PREFIX) || key.endsWith(".show") || key.endsWith(".on")
+
+    /** Things only seen while the island moves; colours and the like change in place. */
+    private fun needsRestart(key: String) = isSwitch(key) ||
+        listOf(".anim", ".effect", ".fly", ".size", ".duration").any(key::endsWith)
 
     private fun build(page: Page, c: LinearLayout) {
         when (page) {
@@ -197,6 +369,7 @@ class MainActivity : Activity() {
             Page.Gestures -> gestures(c)
             Page.Shortcuts -> shortcuts(c)
             Page.TimerApps -> timerApps(c)
+            is Page.QuickApp -> quickApp(c, page.left)
             Page.Try -> tryIt(c)
             Page.Updates -> updates(c)
         }
@@ -210,8 +383,7 @@ class MainActivity : Activity() {
     // ---- home -------------------------------------------------------------------------------
 
     private fun home(c: LinearLayout) {
-        c.addView(hero(), ui.lp(h = dpi(132)))
-        c.addView(ui.title("Dynamic Island"), ui.lp(top = 20))
+        c.addView(ui.title("Dynamic Island"), ui.lp(top = 4))
         c.addView(ui.body("A live pill around your camera for music, calls, charging, notifications and more."), ui.lp(top = 4))
 
         val missing = listOf(accessibilityOn(), notificationAccess()).count { !it }
@@ -247,34 +419,6 @@ class MainActivity : Activity() {
         ui.add(more, ui.navRow("Setup & permissions", null, ui.iconTile(R.drawable.ic_settings, 0xFF636366.toInt())) { open(Page.Setup) })
         ui.add(more, ui.navRow("Updates", null, ui.iconTile(R.drawable.ic_download, Palette.BLUE),
             value = if (updateAvailable() != null) "New version" else Updater.current(this)) { open(Page.Updates) })
-    }
-
-    /** A little mock of the island with a second-activity bubble. */
-    private fun hero(): View = FrameLayout(this).apply {
-        background = rounded(Ui.CARD, dp(26))
-        clipToOutline = true
-        val pill = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(0xFF000000.toInt(), dp(19))
-            setPadding(dpi(12), 0, dpi(14), 0)
-            addView(ImageView(context).apply { setImageDrawable(icon(R.drawable.ic_bolt, Palette.GREEN)) }, LinearLayout.LayoutParams(dpi(18), dpi(18)))
-            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(View(context).apply { background = oval(0xFF1C1C22.toInt()) }, LinearLayout.LayoutParams(dpi(14), dpi(14)))
-            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(text(14f, Palette.GREEN, 600).apply { text = "72%" })
-        }
-        val row = LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            addView(pill, LinearLayout.LayoutParams(dpi(170), dpi(38)))
-            addView(FrameLayout(context).apply {
-                background = oval(0xFF000000.toInt())
-                addView(ImageView(context).apply { setImageDrawable(icon(R.drawable.ic_music, 0xFFFF375F.toInt())) },
-                    FrameLayout.LayoutParams(dpi(18), dpi(18), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dpi(38), dpi(38)).apply { marginStart = dpi(6) })
-        }
-        addView(row, FrameLayout.LayoutParams(MATCH, dpi(38), Gravity.TOP).apply { topMargin = dpi(14) })
-        addView(text(13f, 0x66FFFFFF).apply { text = "Live activities · Alerts · Controls · Shortcuts"; gravity = Gravity.CENTER },
-            FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { bottomMargin = dpi(20) })
     }
 
     // ---- setup ------------------------------------------------------------------------------
@@ -393,13 +537,15 @@ class MainActivity : Activity() {
     // ---- size & position --------------------------------------------------------------------
 
     private fun size(c: LinearLayout) {
-        c.addView(View(this), ui.lp(h = dpi(120))) // room for the live preview island at the top
-        header(c, "Size & position", "Changes show live in the island above. Pick what to preview:")
+        header(c, "Size & position", "Changes show live in the island above.")
         val pv = ui.section(c, null)
-        ui.add(pv, ui.chipsRow("Preview", listOf("Idle", "Small", "Big"), demo.ordinal) {
+        val chips = ui.chipsRow("Preview", listOf("Idle", "Small", "Big"), demo.ordinal) {
             demo = IslandController.Demo.entries[it]
             controller?.setDemo(demo)
-        })
+        }
+        @Suppress("UNCHECKED_CAST")
+        selectDemo = chips.tag as? (Int) -> Unit
+        ui.add(pv, chips)
         val pos = ui.section(c, "Position")
         ui.add(pos, ui.sliderRow("Horizontal", -80, 80, prefs.offsetX, "dp") { prefs.offsetX = it })
         ui.add(pos, ui.sliderRow("Vertical", -30, 40, prefs.offsetY, "dp") { prefs.offsetY = it })
@@ -428,7 +574,6 @@ class MainActivity : Activity() {
         ui.add(fx, ui.chipsRow("Effect", AlertEffect.entries.map { it.title }, prefs.effect.ordinal,
             "Plays around the island when a notification or call comes in. Tap one to see it.") {
             prefs.effect = AlertEffect.entries[it]
-            controller?.preview(Preview.NOTIFICATION)
         })
         ui.add(fx, ui.switchRow("Also for system alerts", "Charging, ringer mode, hotspot and the like", prefs.effectAll) {
             prefs.effectAll = it
@@ -449,13 +594,11 @@ class MainActivity : Activity() {
         ui.add(anim, ui.chipsRow("Style", AnimStyle.entries.map { it.title }, prefs.animStyle.ordinal,
             "Used everywhere unless an activity or app picks its own.") {
             prefs.animStyle = AnimStyle.entries[it]
-            controller?.preview(Preview.NOTIFICATION)
         })
         ui.add(anim, ui.sliderRow("Speed", 50, 200, prefs.animSpeed, "%") { prefs.animSpeed = it })
         ui.add(anim, ui.chipsRow("Entrance", Entrance.entries.map { it.title }, prefs.entrance.ordinal,
             "How new activities (music, timers, deliveries …) appear. Tap one to see it.") {
             prefs.entrance = Entrance.entries[it]
-            if (prefs.entrance != Entrance.NONE) controller?.previewEntrance(prefs.entrance)
         })
         ui.add(anim, ui.chipsRow("Alerts stay", DurationPref.entries.map { it.title }, prefs.alertDuration.ordinal) {
             prefs.alertDuration = DurationPref.entries[it]
@@ -565,7 +708,6 @@ class MainActivity : Activity() {
                     prefs.actEntrance(f)?.let { it.ordinal + 1 } ?: 0, "How it appears when it starts.") {
                     val e = if (it == 0) null else Entrance.entries[it - 1]
                     prefs.setActEntrance(f, e)
-                    if (e != null && e != Entrance.NONE) controller?.previewEntrance(e)
                 })
             }
             val kinds = LiveKind.entries.filter { it.feature == f }
@@ -580,6 +722,11 @@ class MainActivity : Activity() {
                 c.addView(ui.hint("Each type can override this page: its own size, colour, animation and effect."),
                     ui.lp(top = 8, start = 6, end = 6))
             }
+        }
+        if (f == Feature.CHARGING) {
+            val s = ui.section(c, "When you open it")
+            ui.add(s, ui.switchRow("Charging statistics", "Power, voltage, current, temperature and more, live while the card is open. " +
+                "Measured at the battery, so a bit below what the charger delivers.", prefs.chargeStats) { prefs.chargeStats = it })
         }
         if (f == Feature.MUSIC) {
             val wave = ui.section(c, "Waveform")
@@ -599,31 +746,30 @@ class MainActivity : Activity() {
 
     /** Who sits by the front camera and how. Every change shows the buddy in the island right away. */
     private fun buddySettings(c: LinearLayout) {
-        fun show() { controller?.preview(Preview.SELFIE) }
         val who = ui.section(c, "Buddy")
         ui.add(who, ui.chipsRow("Who", Buddy.entries.map { if (it.emoji.isEmpty()) it.title else "${it.emoji}  ${it.title}" },
-            prefs.buddy.ordinal, "Surprise me switches animal every few seconds.") { prefs.buddy = Buddy.entries[it]; show() })
+            prefs.buddy.ordinal, "Surprise me switches animal every few seconds.") { prefs.buddy = Buddy.entries[it] })
         ui.add(who, textRow("Your own buddy", "Any emoji or a short word, used with \"Your own\"", prefs.buddyCustom, 12) {
-            prefs.buddyCustom = it; show()
+            prefs.buddyCustom = it
         })
         ui.add(who, ui.chipsRow("Move", BuddyMove.entries.map { it.title }, prefs.buddyMove.ordinal) {
-            prefs.buddyMove = BuddyMove.entries[it]; show()
+            prefs.buddyMove = BuddyMove.entries[it]
         })
         ui.add(who, ui.chipsRow("Size", BuddySize.entries.map { it.title }, prefs.buddySize.ordinal) {
-            prefs.buddySize = BuddySize.entries[it]; show()
+            prefs.buddySize = BuddySize.entries[it]
         })
         ui.add(who, ui.chipsRow("Background", listOf("Bubble", "None"), if (prefs.buddyDisc) 0 else 1,
-            "A soft bubble in the buddy's colour behind it.") { prefs.buddyDisc = it == 0; show() })
+            "A soft bubble in the buddy's colour behind it.") { prefs.buddyDisc = it == 0 })
         ui.add(who, ui.chipsRow("Sits", listOf("Left of the camera", "Right of the camera"), if (prefs.buddyRight) 1 else 0) {
-            prefs.buddyRight = it == 1; show()
+            prefs.buddyRight = it == 1
         })
 
         val other = ui.section(c, "Other side of the camera")
         ui.add(other, ui.chipsRow("Shows", BuddyExtra.entries.map { it.title }, prefs.buddyExtra.ordinal) {
-            prefs.buddyExtra = BuddyExtra.entries[it]; show()
+            prefs.buddyExtra = BuddyExtra.entries[it]
         })
         ui.add(other, textRow("Text", "Used with \"Text\" and on the big card", prefs.buddyText, 24) {
-            prefs.buddyText = it; show()
+            prefs.buddyText = it
         })
 
         val time = ui.section(c, "When")
@@ -741,12 +887,11 @@ class MainActivity : Activity() {
                 prefs.kindEntrance(k)?.let { it.ordinal + 1 } ?: 0) {
                 val e = if (it == 0) null else Entrance.entries[it - 1]
                 prefs.setKindEntrance(k, e)
-                if (e != null && e != Entrance.NONE) controller?.previewEntrance(e)
             })
         }
         c.addView(ui.button("Test it") {
             val ctl = controller ?: return@button needService()
-            Previews.kind(ctl, k)
+            ctl.previewKind(k)
         }, ui.lp(top = 20))
     }
 
@@ -758,7 +903,7 @@ class MainActivity : Activity() {
             Feature.CHARGING -> { { ctl.preview(Preview.CHARGING) } }
             Feature.HOTSPOT -> { { ctl.preview(Preview.HOTSPOT) } }
             Feature.FLASHLIGHT -> { { ctl.preview(Preview.FLASHLIGHT) } }
-            Feature.LIVE -> { { ctl.preview(Preview.DOWNLOAD) } }
+            Feature.LIVE -> { { ctl.preview(Preview.NAVIGATION) } }
             Feature.RINGER -> { { ctl.preview(Preview.SILENT) } }
             Feature.NOTIFICATIONS -> { { ctl.preview(Preview.NOTIFICATION) } }
             Feature.BATTERY_ALERTS -> { {
@@ -791,7 +936,7 @@ class MainActivity : Activity() {
             Feature.PRIVACY -> { { ctl.preview(Preview.PRIVACY) } }
             Feature.SELFIE -> { { ctl.preview(Preview.SELFIE) } }
             Feature.BRAINROT -> { { ctl.preview(Preview.BRAINROT) } }
-            Feature.VOLUME -> null
+            Feature.VOLUME -> { { ctl.previewVolume() } }
         }
     }
 
@@ -884,7 +1029,6 @@ class MainActivity : Activity() {
             "How music and live activities (deliveries, timers …) from this app appear.") {
             val e = if (it == 0) null else Entrance.entries[it - 1]
             prefs.setAppEntrance(pkg, e)
-            if (e != null && e != Entrance.NONE) controller?.previewEntrance(e)
         })
         ui.add(look, ui.chipsRow("How long", listOf("Default") + DurationPref.entries.map { it.title }, r.duration?.let { it.ordinal + 1 } ?: 0) {
             prefs.setAppDuration(pkg, if (it == 0) null else DurationPref.entries[it - 1])
@@ -892,7 +1036,7 @@ class MainActivity : Activity() {
 
         c.addView(ui.button("Test it") {
             val ctl = controller ?: return@button needService()
-            Previews.notification(ctl, pkg, label, "This is how $label looks in the island", reply = true, group = "test_$pkg")
+            appSample(ctl, pkg)
         }, ui.lp(top = 20))
         c.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER
@@ -927,6 +1071,19 @@ class MainActivity : Activity() {
     private fun shortcuts(c: LinearLayout) {
         header(c, "Shortcuts", "Pick up to ${Prefs.MAX_SHORTCUTS} apps to open from the island " +
             "(double tap it by default).")
+        val quick = ui.section(c, "Beside the camera")
+        ui.add(quick, ui.switchRow("Quick access icons", "An app left and right of the camera, one tap away. They show whenever " +
+            "nothing else is in the island.", prefs.quickOn) {
+            prefs.quickOn = it
+            render(animate = false)
+        })
+        if (prefs.quickOn) {
+            fun side(title: String, pkg: String, left: Boolean) = ui.add(quick, ui.navRow(title, null,
+                if (pkg.isEmpty()) ui.iconTile(R.drawable.ic_apps, 0xFF48484A.toInt()) else appIconView(pkg),
+                if (pkg.isEmpty()) "None" else appLabel(pkg) ?: "Not installed") { open(Page.QuickApp(left)) })
+            side("Left", prefs.quickLeft, true)
+            side("Right", prefs.quickRight, false)
+        }
         val chosenCard = ui.section(c, "Chosen")
         val all = launcherApps()
         val checks = HashMap<String, TextView>()
@@ -985,6 +1142,30 @@ class MainActivity : Activity() {
                 addView(check, ui.lp(w = WRAP))
             })
         }
+    }
+
+    private fun quickApp(c: LinearLayout, left: Boolean) {
+        header(c, if (left) "Left icon" else "Right icon", "Tap an app to put it beside the camera.")
+        fun current() = if (left) prefs.quickLeft else prefs.quickRight
+        fun pick(pkg: String) {
+            if (left) prefs.quickLeft = pkg else prefs.quickRight = pkg
+            render(animate = false)
+        }
+        val all = launcherApps()
+        val list = ui.column()
+        fun fill(q: String) {
+            list.removeAllViews()
+            val card = ui.column().apply { background = rounded(Ui.CARD, dp(18)); clipToOutline = true }
+            if (q.isBlank()) ui.add(card, ui.navRow("None", null, ui.iconTile(R.drawable.ic_close, 0xFF48484A.toInt()),
+                if (current().isEmpty()) "✓" else null) { pick("") })
+            all.filter { q.isBlank() || it.label.contains(q, ignoreCase = true) }.forEach { a ->
+                ui.add(card, checkRow(a, a.pkg == current()) { pick(a.pkg); true })
+            }
+            list.addView(card, ui.lp())
+        }
+        c.addView(search("Search apps") { fill(it) }, ui.lp(top = 16))
+        c.addView(list, ui.lp(top = 12))
+        fill("")
     }
 
     // ---- try it -----------------------------------------------------------------------------
@@ -1058,6 +1239,9 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        /** Bright enough that the black island (and the camera hole) stands out. */
+        private val STAGE_COLORS = intArrayOf(0xFF4F7BE8.toInt(), 0xFFB56BC4.toInt())
+        private const val STRIP = 14
         private const val REQ_PERMS = 7
         const val EXTRA_PAGE = "page"
         const val PAGE_SHORTCUTS = "shortcuts"

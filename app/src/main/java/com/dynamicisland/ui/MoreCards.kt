@@ -154,39 +154,6 @@ class TimerCard(ctx: Context) : Card(ctx) {
     override fun open(): Boolean = data?.contentIntent?.sendSafely() ?: false
 }
 
-// ---- Navigation -----------------------------------------------------------------------------
-
-class NavigationCard(ctx: Context) : Card(ctx) {
-    private var data: IslandActivity.Navigation? = null
-    override val compactSideDp get() = 58f
-    override val expandedHeightDp get() = 58f
-
-    private val smallIcon = leading(ImageView(ctx), 20, 20)
-    private val smallText = trailing(ctx.text(13f, Palette.WHITE, 600), WRAP, WRAP)
-    override val compactLeft: View get() = smallIcon
-    override val compactRight: View get() = smallText
-
-    private val bigIcon = ImageView(ctx)
-    private val instruction = ctx.text(20f, Palette.WHITE, 700)
-    private val detail = ctx.text(14f, Palette.SECONDARY, lines = 2)
-    override val expanded: View = standardRow(bigIcon, 46, instruction, detail, null)
-
-    override fun bind(a: IslandActivity) {
-        val n = a as IslandActivity.Navigation
-        data = n
-        val icon = n.icon ?: ctx.icon(R.drawable.ic_navigation, Palette.BLUE)
-        smallIcon.setImageDrawable(icon)
-        bigIcon.setImageDrawable(icon.constantState?.newDrawable()?.mutate() ?: icon)
-        smallText.text = n.instruction
-        instruction.text = n.instruction
-        detail.text = n.detail
-        detail.visibility = if (n.detail.isBlank()) View.GONE else View.VISIBLE
-    }
-
-    override fun minimalIcon(): Drawable? = data?.icon?.constantState?.newDrawable()?.mutate() ?: ctx.icon(R.drawable.ic_navigation, Palette.BLUE)
-    override fun open(): Boolean = data?.contentIntent?.sendSafely() ?: false
-}
-
 // ---- Camera / mic in use --------------------------------------------------------------------
 
 class PrivacyCard(ctx: Context) : Card(ctx) {
@@ -242,6 +209,39 @@ class VolumeCard(ctx: Context) : Card(ctx) {
         bar.color = IslandTheme.accent
         bar.fraction = f
         volIcon.alpha = if (f <= 0f) 0.4f else 1f
+    }
+}
+
+// ---- Quick access ---------------------------------------------------------------------------
+
+/** The resting island with an app icon on either side of the camera. The controller handles the taps. */
+class QuickAccessCard(ctx: Context) : Card(ctx) {
+    override val compactSideDp get() = 32f
+    private val left = leading(ImageView(ctx), 24, 24)
+    private val right = trailing(ImageView(ctx), 24, 24)
+    override val compactLeft: View get() = left
+    override val compactRight: View get() = right
+    override val expanded: View by lazy { View(ctx) }
+
+    /** Package names; null where nothing (installed) is chosen. */
+    var leftApp: String? = null
+        private set
+    var rightApp: String? = null
+        private set
+    val isEmpty get() = leftApp == null && rightApp == null
+
+    fun set(left: String, right: String) {
+        leftApp = left.takeIf(::canOpen)
+        rightApp = right.takeIf(::canOpen)
+        show(this.left, leftApp)
+        show(this.right, rightApp)
+    }
+
+    private fun canOpen(pkg: String) = pkg.isNotEmpty() && ctx.packageManager.getLaunchIntentForPackage(pkg) != null
+
+    private fun show(v: ImageView, pkg: String?) {
+        v.setImageDrawable(ctx.appIcon(pkg))
+        v.contentDescription = ctx.appLabel(pkg)
     }
 }
 
@@ -346,7 +346,7 @@ class ShortcutsCard(ctx: Context, private val ctl: IslandController) : Card(ctx)
         })
     }
 
-    private fun reload() {
+    fun reload() {
         grid.removeAllViews()
         val pm = ctx.packageManager
         val apps = ctl.prefs.shortcuts.mapNotNull { pkg ->

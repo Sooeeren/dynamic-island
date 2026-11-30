@@ -96,6 +96,8 @@ class BatterySource(c: IslandController) : ReceiverSource(c, Intent.ACTION_BATTE
     private var plugged: Boolean? = null
     private var lastLevel = -1
     private var fullAlerted = false
+    private var since: Long? = null
+    private var startLevel = 0
 
     override fun handle(intent: Intent, initial: Boolean) {
         val raw = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -107,13 +109,15 @@ class BatterySource(c: IslandController) : ReceiverSource(c, Intent.ACTION_BATTE
         val full = status == BatteryManager.BATTERY_STATUS_FULL || level >= 100
         val prev = plugged
         plugged = isPlugged
+        if (isPlugged && prev == false) { since = SystemClock.elapsedRealtime(); startLevel = level }
+        if (!isPlugged) since = null
         val showCharging = c.prefs.enabled(Feature.CHARGING)
         val alerts = c.prefs.enabled(Feature.BATTERY_ALERTS)
 
         if (isPlugged) {
             if (showCharging) {
                 val remaining = runCatching { bm.computeChargeTimeRemaining() }.getOrDefault(-1L)
-                c.setOngoing(IslandActivity.Charging(level, full, remaining))
+                c.setOngoing(IslandActivity.Charging(level, full, remaining, since, startLevel))
                 if (prev == false) c.peek(KEY_CHARGING, 3500, Feature.CHARGING)
             }
             // Plugging in an already-full phone: the charging peek says it all, no extra alert.
@@ -137,6 +141,7 @@ class BatterySource(c: IslandController) : ReceiverSource(c, Intent.ACTION_BATTE
 
     override fun onStopped() {
         plugged = null
+        since = null
         c.removeOngoing(KEY_CHARGING)
     }
 
@@ -364,15 +369,18 @@ class MediaSource(private val c: IslandController) : Source() {
     }
 
     private fun PlaybackState?.isPlaying() = when (this?.state) {
-        PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING,
-        PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING -> true
+        PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING,
+        PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING, PlaybackState.STATE_SKIPPING_TO_NEXT,
+        PlaybackState.STATE_SKIPPING_TO_PREVIOUS, PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM -> true
         else -> false
     }
 
     private fun update() {
         val ctrls = tracked.map { it.first }.filter { c.prefs.appRule(it.packageName).music }
         val now = SystemClock.elapsedRealtime()
-        val playing = ctrls.firstOrNull { it.playbackState.isPlaying() && it.metadata != null }
+        // With two players at once, stay with the one already shown.
+        val candidates = ctrls.filter { it.playbackState.isPlaying() && it.metadata != null }
+        val playing = candidates.firstOrNull { it.sessionToken == currentToken } ?: candidates.firstOrNull()
         val chosen: MediaController? = if (playing != null) {
             currentToken = playing.sessionToken
             pausedSince = 0L
@@ -388,11 +396,11 @@ class MediaSource(private val c: IslandController) : Source() {
                 if (left > 0) { c.handler.postDelayed(expire, left + 50); prev } else null
             } else null
         }
-        if (chosen == null) { c.removeOngoing(KEY_MUSIC); lastTitle = null; return }
+        if (chosen == null) { c.removeSoon(KEY_MUSIC); return }
         val music = toMusic(chosen, now)
-        c.setOngoing(music)
+        val isNew = c.setOngoing(music)
         // "Big" music: pop open briefly when a new song starts.
-        if (music.playing && music.title != lastTitle && lastTitle != null) c.peek(KEY_MUSIC, 3000, Feature.MUSIC)
+        if (music.playing && music.title != lastTitle && !isNew) c.peek(KEY_MUSIC, 3000, Feature.MUSIC)
         lastTitle = music.title
     }
 
@@ -455,13 +463,14 @@ class NotificationSource(private val c: IslandController) : Source() {
     private fun scan() {
         runCatching { IslandBus.listener?.activeNotifications }.getOrNull()?.forEach {
             c.messages.onPosted(it)
-            if (!handleCall(it) && !c.smart.onPosted(it)) handleLive(it)
+            if (!handleCall(it) && !handleNavigation(it) && !handleSmart(it)) handleLive(it)
         }
     }
 
     override fun stop() {
         (callKeys + liveKeys).forEach(c::removeOngoing)
         c.smart.clear()
+        c.navigation.clear()
         c.messages.clear()
         callKeys.clear()
         liveKeys.clear()
@@ -472,7 +481,8 @@ class NotificationSource(private val c: IslandController) : Source() {
         if (!running) return
         c.messages.onPosted(sbn) // independent of how the notification itself is shown
         if (handleCall(sbn)) return
-        if (c.smart.onPosted(sbn)) return
+        if (handleNavigation(sbn)) return
+        if (handleSmart(sbn)) return
         if (handleLive(sbn)) return
         maybeAlert(sbn)
     }
@@ -484,16 +494,37 @@ class NotificationSource(private val c: IslandController) : Source() {
             incomingKeys.remove(key)
             c.removeOngoing(key)
         }
-        val live = liveKey(sbn)
-        if (liveKeys.remove(live)) c.removeOngoing(live)
+        dropLive(sbn, now = false)
         c.smart.onRemoved(sbn)
+        c.navigation.onRemoved(sbn)
         c.messages.onRemoved(sbn)
     }
 
     private fun liveKey(sbn: StatusBarNotification) = "live:" + sbn.key
 
+    private fun dropLive(sbn: StatusBarNotification, now: Boolean = true) {
+        val live = liveKey(sbn)
+        if (!liveKeys.remove(live)) return
+        if (now) c.removeOngoing(live) else c.removeSoon(live)
+    }
+
+    // An update can change what a notification counts as; without dropping the old form it would show twice.
+
+    private fun handleNavigation(sbn: StatusBarNotification): Boolean {
+        if (!c.navigation.onPosted(sbn)) return false
+        dropLive(sbn)
+        c.smart.drop(sbn)
+        return true
+    }
+
+    private fun handleSmart(sbn: StatusBarNotification): Boolean {
+        if (!c.smart.onPosted(sbn)) return false
+        dropLive(sbn)
+        return true
+    }
+
     /**
-     * Downloads / progress bars, running timers & stopwatches, and turn-by-turn navigation.
+     * Downloads / progress bars and running timers & stopwatches.
      * Returns true when the notification became (or stays) a live activity.
      */
     private fun handleLive(sbn: StatusBarNotification): Boolean {
@@ -512,11 +543,10 @@ class NotificationSource(private val c: IslandController) : Source() {
         val indeterminate = ex.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
 
         val activity: IslandActivity? = when {
-            n.category == Notification.CATEGORY_NAVIGATION && sbn.isOngoing -> IslandActivity.Navigation(
-                title, text, runCatching { n.getLargeIcon()?.loadDrawable(ctx) }.getOrNull(), n.contentIntent, key)
             max > 0 && progress < max && !indeterminate -> IslandActivity.Progress(
                 title, text, ctx.appIcon(sbn.packageName), progress.toFloat() / max, n.contentIntent, key)
-            indeterminate && n.category == Notification.CATEGORY_PROGRESS -> IslandActivity.Progress(
+            // Downloads often turn indeterminate for a moment ("finishing …").
+            indeterminate && (n.category == Notification.CATEGORY_PROGRESS || key in liveKeys) -> IslandActivity.Progress(
                 title, text, ctx.appIcon(sbn.packageName), null, n.contentIntent, key)
             sbn.isOngoing && ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) && n.`when` > 0 -> IslandActivity.Timer(
                 title, ctx.appIcon(sbn.packageName), n.`when`, ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN),
@@ -526,13 +556,12 @@ class NotificationSource(private val c: IslandController) : Source() {
             else -> null
         }
         if (activity == null) {
-            // Finished downloads, stopped timers, ended navigation.
-            if (liveKeys.remove(key)) c.removeOngoing(key)
+            // Finished downloads, stopped timers.
+            dropLive(sbn, now = false)
             return false
         }
-        val isNew = liveKeys.add(key)
+        liveKeys.add(key)
         c.setOngoing(activity)
-        if (isNew && activity is IslandActivity.Navigation) c.peek(key, 3000, Feature.LIVE)
         return true
     }
 
@@ -558,6 +587,8 @@ class NotificationSource(private val c: IslandController) : Source() {
 
         val wasIncoming = key in incomingKeys
         callKeys += key
+        dropLive(sbn)
+        c.smart.drop(sbn)
         if (incoming) incomingKeys += key else incomingKeys -= key
         c.setOngoing(IslandActivity.Call(title, text, icon, if (showTimer) n.`when` else null, incoming, actions, n.contentIntent, key))
         if (incoming && !wasIncoming) c.peek(key, 30_000, Feature.CALLS, AlertLevel.HIGH)
@@ -605,6 +636,7 @@ class NotificationSource(private val c: IslandController) : Source() {
             anim = rule.anim,
             accent = color,
             durationFactor = rule.duration?.factor,
+            effect = c.prefs.appEffect(sbn.packageName),
             onClick = {
                 n.contentIntent?.sendSafely()
                 if (autoCancel) runCatching { IslandBus.listener?.cancelNotification(sbn.key) }

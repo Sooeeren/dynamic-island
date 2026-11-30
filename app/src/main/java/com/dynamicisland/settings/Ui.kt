@@ -142,6 +142,7 @@ class Ui(val ctx: Context) {
         }
         paint(selected)
         return column().apply {
+            tag = ::paint // lets a page move the selection without rebuilding itself
             setPadding(ctx.dpi(18), ctx.dpi(13), ctx.dpi(10), ctx.dpi(13))
             addView(ctx.text(16f, Palette.WHITE, 500).apply { text = title })
             if (subtitle != null) addView(ctx.text(13f, Palette.SECONDARY, lines = 3).apply { text = subtitle }, lp(top = 2))
